@@ -1,10 +1,10 @@
-"""Cinemática del PI Plus con Pinocchio.
+"""Kinematics of the PI Plus with Pinocchio.
 
-    q = [posición base (3), cuaternión base (4), articulaciones (24)]
-    v = [velocidad lineal base (3), angular base (3), articulaciones (24)]
+    q = [base position (3), base quaternion (4), joints (24)]
+    v = [base linear velocity (3), base angular velocity (3), joints (24)]
 
-Las velocidades de la base van en el marco del mundo. Pinocchio las usa en el marco
-de la base, por eso los jacobianos se multiplican por S (ver _to_world_base).
+The base velocities are in the world frame. Pinocchio uses them in the base frame, so the
+Jacobians are multiplied by S (see _to_world_base).
 """
 
 from __future__ import annotations
@@ -14,8 +14,8 @@ from pathlib import Path
 import numpy as np
 import pinocchio as pin
 
-# En Windows, con este numpy, el primer producto matricial cierra el proceso si antes no
-# se cargó proxsuite. Por eso se importa primero.
+# On Windows, with this numpy, the first matrix product closes the process if proxsuite was
+# not loaded before. That is why it is imported first.
 try:  # pragma: no cover
     import proxsuite  # noqa: F401
 except Exception:  # pragma: no cover
@@ -26,34 +26,34 @@ URDF = PROJECT_DIR / "robot_urdf" / "pi_plus_24dof" / "urdf" / "pi_plus_24dof.ur
 
 
 # ---------------------------------------------------------------------------
-# Modelo
+# Model
 # ---------------------------------------------------------------------------
 def build_model(urdf: Path | str = URDF):
-    """Carga el modelo con base flotante y devuelve (model, data)."""
+    """Load the model with a floating base and return (model, data)."""
     model = pin.buildModelFromUrdf(str(urdf), pin.JointModelFreeFlyer())
     data = model.createData()
     return model, data
 
 
 def joint_names(model) -> list[str]:
-    """Nombres de los joints actuados, en el orden de Pinocchio (sin root)."""
+    """Names of the actuated joints, in Pinocchio order (without root)."""
     return [model.names[j] for j in joint_ids(model)]
 
 
 def joint_ids(model) -> list[int]:
-    """Ids de joint de Pinocchio de los joints actuados (excluye el root/free-flyer)."""
+    """Pinocchio joint ids of the actuated joints (without the root/free-flyer)."""
     return [j for j in range(1, model.njoints) if model.joints[j].nv == 1]
 
 
 def joint_limits(model, ids) -> tuple[np.ndarray, np.ndarray]:
-    """(q_min, q_max) de los joints actuados."""
+    """(q_min, q_max) of the actuated joints."""
     lo = np.array([model.lowerPositionLimit[model.idx_qs[j]] for j in ids])
     hi = np.array([model.upperPositionLimit[model.idx_qs[j]] for j in ids])
     return lo, hi
 
 
 # ---------------------------------------------------------------------------
-# Cuaterniones (portados de la clase)
+# Quaternions (ported from class)
 # ---------------------------------------------------------------------------
 def quat_multiply(q1, q2):
     x1, y1, z1, w1 = q1
@@ -67,7 +67,7 @@ def quat_multiply(q1, q2):
 
 
 def quat_from_rotvec(r):
-    """Cuaternion [x,y,z,w] a partir de un vector-velocidad angular."""
+    """Quaternion [x,y,z,w] from an angular velocity vector."""
     a = np.linalg.norm(r)
     if a < 1e-14:
         return np.array([0.0, 0.0, 0.0, 1.0])
@@ -76,21 +76,21 @@ def quat_from_rotvec(r):
 
 
 def perturb_quat_world(q, delta):
-    """Incrementa un cuaternion con un vector-rotacion expresado en mundo."""
+    """Increment a quaternion with a rotation vector expressed in the world."""
     qn = quat_multiply(quat_from_rotvec(delta), q)
     return qn / np.linalg.norm(qn)
 
 
 def orientation_error(R_des, R_now):
-    """Error de orientacion (vector-rotacion en mundo)."""
+    """Orientation error (rotation vector in the world)."""
     return pin.log3(R_des @ R_now.T)
 
 
 # ---------------------------------------------------------------------------
-# Estado <-> configuracion de Pinocchio
+# State <-> Pinocchio configuration
 # ---------------------------------------------------------------------------
 def q_from_state(model, base_pos, base_quat, qj, ids):
-    """Configuracion q de Pinocchio desde el estado (base + joints)."""
+    """Pinocchio configuration q from the state (base + joints)."""
     q = pin.neutral(model)
     q[:3] = base_pos
     q[3:7] = np.asarray(base_quat) / np.linalg.norm(base_quat)
@@ -100,36 +100,36 @@ def q_from_state(model, base_pos, base_quat, qj, ids):
 
 
 def qj_from_q(model, q, ids) -> np.ndarray:
-    """Vector de posiciones de los joints actuados, extraido de una config q."""
+    """Position vector of the actuated joints, taken from a configuration q."""
     return np.array([q[model.idx_qs[j]] for j in ids])
 
 
 def base_com_lever(model) -> np.ndarray:
-    """Centro de masa del link raíz en su propio marco [m]: 56.45 mm sobre el origen.
+    """Center of mass of the root link in its own frame [m]: 56.45 mm above the origin.
 
-    Pinocchio ubica la base por el origen del link y PyBullet por su centro de masa. Para
-    pasar de uno a otro: com = frame + R @ base_com_lever. START_HEIGHT (pi_plus_robot)
-    está medida en PyBullet, así que es la altura del centro de masa.
+    Pinocchio places the base at the link origin and PyBullet at its center of mass. To convert:
+    com = frame + R @ base_com_lever. START_HEIGHT (pi_plus_robot) is measured in PyBullet, so
+    it is the height of the center of mass.
     """
     return np.array(model.inertias[1].lever, dtype=float)
 
 
 def update_kinematics(model, data, q):
-    """Forward kinematics + jacobianos de joints + placements de frames."""
+    """Forward kinematics + joint Jacobians + frame placements."""
     pin.forwardKinematics(model, data, q)
     pin.computeJointJacobians(model, data, q)
     pin.updateFramePlacements(model, data)
 
 
 def _to_world_base(J, model, data):
-    """Pasa un jacobiano a la convención con las velocidades de la base en el mundo.
+    """Convert a Jacobian to the convention with the base velocities in the world.
 
-    J_mundo = J_nativo @ S,   S = blkdiag(R^T, R^T, I)
+    J_world = J_native @ S,   S = blkdiag(R^T, R^T, I)
 
-    Con la base recta S = I. Con la base inclinada 0.4 rad, sin S el error contra
-    diferencias finitas es 0.39 y con S es 2.7e-11.
+    With an upright base S = I. With the base tilted 0.4 rad, without S the error against finite
+    differences is 0.39 and with S it is 2.7e-11.
     """
-    R_WB = data.oMi[1].rotation          # frame del joint raiz (base flotante)
+    R_WB = data.oMi[1].rotation          # frame of the root joint (floating base)
     J = np.array(J, dtype=float)
     J[:, :3] = J[:, :3] @ R_WB.T
     J[:, 3:6] = J[:, 3:6] @ R_WB.T
@@ -137,7 +137,7 @@ def _to_world_base(J, model, data):
 
 
 def frame_jacobian(model, data, frame_id):
-    """Jacobiano (6 x nv) de un frame, con la base expresada en mundo."""
+    """Jacobian (6 x nv) of a frame, with the base expressed in the world."""
     J = pin.getFrameJacobian(
         model, data, frame_id, pin.ReferenceFrame.LOCAL_WORLD_ALIGNED
     ).copy()
@@ -145,27 +145,27 @@ def frame_jacobian(model, data, frame_id):
 
 
 def frame_pose(data, frame_id):
-    """(posicion, matriz de rotacion) de un frame en mundo."""
+    """(position, rotation matrix) of a frame in the world."""
     oMf = data.oMf[frame_id]
     return oMf.translation.copy(), oMf.rotation.copy()
 
 
 # ---------------------------------------------------------------------------
-# Centro de masa (para el balance LIPM/ZMP)
+# Center of mass (for the LIPM/ZMP balance)
 # ---------------------------------------------------------------------------
 def total_mass(model) -> float:
-    """Masa total del robot."""
+    """Total mass of the robot."""
     return float(pin.computeTotalMass(model))
 
 
 def com_position(model, data, q) -> np.ndarray:
-    """Posicion (x, y, z) del centro de masa, en mundo."""
+    """Position (x, y, z) of the center of mass, in the world."""
     pin.centerOfMass(model, data, q)
     return data.com[0].copy()
 
 
 def com_jacobian(model, data, q, mass=None) -> np.ndarray:
-    """Jacobiano (3 x nv) del centro de masa, con la base en el mundo."""
+    """Jacobian (3 x nv) of the center of mass, with the base in the world."""
     if mass is None:
         mass = total_mass(model)
     pin.computeCentroidalMap(model, data, q)
@@ -174,7 +174,7 @@ def com_jacobian(model, data, q, mass=None) -> np.ndarray:
 
 
 def integrate(model, base_pos, base_quat, qj, v, dt):
-    """Integra el estado con una velocidad v (nv,) durante dt."""
+    """Integrate the state with a velocity v (nv,) during dt."""
     base_pos = base_pos + dt * v[:3]
     base_quat = perturb_quat_world(base_quat, dt * v[3:6])
     qj = qj + dt * v[6:]

@@ -1,14 +1,14 @@
 """
-Plan de la caminata: pisadas, fases de apoyo, ZMP de referencia, regiones de soporte y
-trayectoria del pie en el aire (notas de la clase 07, sección 7.1):
+Walking plan: footsteps, support phases, reference ZMP, support regions and trajectory of
+the foot in the air (class 07 notes, section 7.1):
 
-  - Secuencia de pisadas conocida y tiempos de transición entre contactos.
-  - Apoyo simple: la región de soporte es el pie apoyado.  Doble apoyo: la envolvente
-    convexa de los dos pies.  El ZMP de referencia está en el centro del pie de apoyo
-    y en doble apoyo pasa linealmente de un pie al otro.
-  - Pie en el aire: xy con el polinomio sigma(s) = 10 s^3 - 15 s^4 + 6 s^5 y
-    z(s) = z_suelo + h sin^2(pi s),  s = (t - t0) / Ts.  Si la pisada gira (H1-2: giro
-    en el sitio), la orientación va por la geodésica R0 exp(sigma(s) log(R0^T R1)).
+  - Known footstep sequence and transition times between contacts.
+  - Single support: the support region is the stance foot.  Double support: the convex
+    hull of both feet.  The reference ZMP is at the center of the stance foot and in
+    double support it moves linearly from one foot to the other.
+  - Foot in the air: xy with the polynomial sigma(s) = 10 s^3 - 15 s^4 + 6 s^5 and
+    z(s) = z_ground + h sin^2(pi s),  s = (t - t0) / Ts.  If the footstep rotates (H1-2:
+    turn in place), the orientation follows the geodesic R0 exp(sigma(s) log(R0^T R1)).
 """
 
 import numpy as np
@@ -18,15 +18,15 @@ from .config import FOOT_X, FOOT_Y
 from .modelo import envolvente_convexa
 from .referencias import TramoQuintico
 
-# Punto de referencia del ZMP bajo el pie; no es el centro del rectángulo reducido.
+# Reference point of the ZMP under the foot; not the center of the reduced rectangle.
 OFF_X = 0.044
 
 
 def altura_vuelo(s, T, altura, perfil='seno2'):
-    """Altura, velocidad y aceleración de una misma curva de vuelo."""
+    """Height, velocity and acceleration of the same swing curve."""
     s = float(np.clip(s, 0.0, 1.0))
     if T <= 0 or altura < 0 or perfil not in ('seno2', 'c2'):
-        raise ValueError('Perfil vertical inválido')
+        raise ValueError('Invalid vertical profile')
     if perfil == 'c2':
         h = 64 * s**3 * (1 - s) ** 3
         dh = 192 * s**2 - 768 * s**3 + 960 * s**4 - 384 * s**5
@@ -39,15 +39,15 @@ def altura_vuelo(s, T, altura, perfil='seno2'):
 
 
 def centro_pie(pos, R):
-    """Punto de referencia del ZMP para una pisada, en el mundo."""
+    """Reference point of the ZMP for a footstep, in the world."""
     return np.asarray(pos) + np.asarray(R) @ [OFF_X, 0.0, 0.0]
 
 
 def rectangulo_reducido(pos, R, *margen):
     """
-    Esquinas (antihorario) de la planta reducida: margen = (mx, my) igual adelante y atrás,
-    o (mx_atras, mx_adelante, my). H1-2: el tobillo pitch (60 Nm) solo lleva el CoP a
-    ~9 cm delante del tobillo, aunque la punta esté a 17 cm -> margen delantero mayor.
+    Corners (counterclockwise) of the reduced sole: margen = (mx, my), same at front and back,
+    or (mx_back, mx_front, my). H1-2: the ankle pitch (60 Nm) only takes the CoP to ~9 cm ahead
+    of the ankle, although the toe is at 17 cm -> larger front margin.
     """
     if len(margen) == 2:
         (ma, my), md = margen, margen[0]
@@ -66,14 +66,14 @@ def rectangulo_reducido(pos, R, *margen):
 
 class PlanMarcha:
     """
-    pies0  : {"L": (pos, R), "R": (pos, R)} poses iniciales de las plantas.
-    pasos  : [(pie, avance), ...] avance de cada pisada respecto de la posición inicial
-             de ese pie (el último paso suele juntar los pies).  avance es un número
-             (solo en x) o un par (dx, dy) para pasos con desplazamiento lateral (fase 6:
-             pisadas optimizadas que esquivan un obstáculo), o un dict {"pos", "R"} con
-             la pose absoluta de la pisada (pasos con giro; z se conserva).
-    Tiempos: t_inicio (doble apoyo inicial), t_ss (apoyo simple), t_ds (doble apoyo entre
-             pasos), t_final (doble apoyo final).  El plan empieza en t = 0.
+    pies0  : {"L": (pos, R), "R": (pos, R)} initial sole poses.
+    pasos  : [(foot, advance), ...] advance of each footstep from the initial position of that
+             foot (the last step usually brings the feet together).  advance is a number
+             (x only) or a pair (dx, dy) for steps with lateral motion (phase 6: optimized
+             footsteps that avoid an obstacle), or a dict {"pos", "R"} with the absolute
+             footstep pose (steps with rotation; z is kept).
+    Times:   t_inicio (initial double support), t_ss (single support), t_ds (double support
+             between steps), t_final (final double support).  The plan starts at t = 0.
     """
 
     def __init__(
@@ -92,33 +92,33 @@ class PlanMarcha:
         perfil_vertical='seno2',
     ):
         """
-        zmp_adentro   : el ZMP de referencia se pone este tanto hacia el centro (en y) desde
-                        el centro del pie de apoyo -> menos balanceo lateral del CoM.
-        fraccion_vuelo: fracción del apoyo simple que dura el vuelo del pie; el resto el pie
-                        ya está apoyado (toca el piso antes del doble apoyo).
-        retraso_xy    : fracción del vuelo al inicio y al final en que el pie solo sube/baja
-                        (el avance xy ocurre en el medio): evita que la punta roce el piso en
-                        pasos largos o laterales (fase 6).
+        zmp_adentro   : the reference ZMP is moved this much towards the center (in y) from the
+                        center of the stance foot -> less lateral sway of the CoM.
+        fraccion_vuelo: fraction of single support with the foot in the air; for the rest the foot
+                        is already down (it touches the ground before double support).
+        retraso_xy    : fraction of the swing at the start and at the end in which the foot only
+                        goes up/down (xy moves in the middle): keeps the toe from brushing the
+                        ground in long or lateral steps (phase 6).
         """
         if not pasos or min(t_inicio, t_ss, t_ds, t_final) <= 0:
-            raise ValueError('Se necesitan pisadas y duraciones positivas')
+            raise ValueError('Footsteps and positive durations are needed')
         if not 0 < fraccion_vuelo <= 1 or not 0 <= retraso_xy < 0.5 or altura < 0:
-            raise ValueError('Parámetros de vuelo inválidos')
+            raise ValueError('Invalid swing parameters')
         self.altura, self.margen = altura, margen
         self.t_ss = t_ss
         self.fraccion_vuelo = fraccion_vuelo
         self.retraso_xy = retraso_xy
         if perfil_vertical not in ('seno2', 'c2'):
-            raise ValueError('Perfil vertical desconocido')
+            raise ValueError('Unknown vertical profile')
         self.perfil_vertical = perfil_vertical
         plan = {f: (np.array(pies0[f][0], float), np.array(pies0[f][1], float)) for f in "LR"}
         medio = 0.5 * (centro_pie(*plan["L"]) + centro_pie(*plan["R"]))
 
         def zmp_pie(f):
-            # "hacia adentro" = hacia el otro pie (no hacia la línea media inicial: con pasos
-            # laterales los dos pies pueden quedar del mismo lado de esa línea)
-            # Se mueve a lo largo del eje lateral del pie (eje y de la planta): con pies
-            # girados (giro en el sitio) "adentro" ya no es el eje y del mundo.
+            # "inwards" = towards the other foot (not towards the initial midline: with lateral
+            # steps both feet can end up on the same side of that line)
+            # It moves along the lateral axis of the foot (sole y axis): with rotated feet
+            # (turn in place) "inwards" is no longer the world y axis.
             c = centro_pie(*plan[f]).copy()
             otro = centro_pie(*plan["R" if f == "L" else "L"])
             lateral = np.asarray(plan[f][1])[:, 1]
@@ -146,13 +146,13 @@ class PlanMarcha:
             )
             t += T
 
-        primero = "L" if pasos[0][0] == "R" else "R"  # pie de apoyo del paso 1
+        primero = "L" if pasos[0][0] == "R" else "R"  # stance foot of step 1
         agregar("DS", t_inicio, "LR", None, medio, zmp_pie(primero))
         for k, (f, avance) in enumerate(pasos, start=1):
             s = "L" if f == "R" else "R"
             p0, R0 = plan[f]
             p1, R1 = p0.copy(), R0
-            if isinstance(avance, dict):  # pose absoluta (giro)
+            if isinstance(avance, dict):  # absolute pose (turn)
                 p1[:2] = np.asarray(avance["pos"], float)[:2]
                 R1 = np.asarray(avance["R"], float)
             else:
@@ -163,7 +163,7 @@ class PlanMarcha:
             zmp_s = zmp_pie(s)
             agregar("SS", t_ss, s, f, zmp_s, zmp_s, destino=(p1, R1), paso=k)
             plan[f] = (p1, R1)
-            if k < len(pasos):  # doble apoyo: el ZMP pasa al pie que acaba de pisar
+            if k < len(pasos):  # double support: the ZMP moves to the foot that just landed
                 agregar("DS", t_ds, "LR", None, zmp_s, zmp_pie(f), paso=k)
             else:
                 medio = 0.5 * (centro_pie(*plan["L"]) + centro_pie(*plan["R"]))
@@ -173,17 +173,17 @@ class PlanMarcha:
 
     def ajustar_pisada(self, i, d, t_actual=None):
         """
-        Corrección de la pisada por DCM: el pie libre del apoyo simple i pisa en
-        destino_nominal + d (xy). Se mueven también lo que depende de esa pisada: la pose
-        planificada de ese pie en los segmentos siguientes y los ZMP de referencia que estaban
-        sobre él (doble apoyo siguiente, su apoyo simple y el doble apoyo de después).
+        Footstep correction with the DCM: the swing foot of single support i lands at the nominal
+        target + d (xy). Everything that depends on that footstep also moves: the planned pose of
+        that foot in the next segments and the reference ZMPs that were on it (next double support,
+        its single support and the double support after it).
         """
         sg = self.segmentos[i]
         if t_actual is not None:
             if sg['tipo'] != 'SS' or not sg['t0'] - 1e-10 <= t_actual < sg[
                 't0'
             ] + self.fraccion_vuelo * (sg['t1'] - sg['t0']):
-                raise ValueError('Solo se replantea XY durante el vuelo de esta pisada')
+                raise ValueError('XY is only replanned during the swing of this footstep')
             t_actual = max(float(t_actual), sg['t0'])
             pxy, vxy, axy = self._estado_xy(sg, t_actual)
         sg.setdefault("destino_nom", (sg["destino"][0].copy(), sg["destino"][1]))
@@ -201,11 +201,11 @@ class PlanMarcha:
         etapa = 0
         for sj in self.segmentos[i + 1 :]:
             final = sj is self.segmentos[-1]
-            if etapa == 0:  # doble apoyo: el ZMP llega al pie movido
+            if etapa == 0:  # double support: the ZMP reaches the moved foot
                 sj["zmp_b"] = sj["zmp_b"] + (inc / 2 if final else inc)
-            elif etapa == 1:  # apoyo simple sobre el pie movido
+            elif etapa == 1:  # single support on the moved foot
                 sj["zmp_a"], sj["zmp_b"] = sj["zmp_a"] + inc, sj["zmp_b"] + inc
-            elif etapa == 2:  # doble apoyo: el ZMP sale del pie movido
+            elif etapa == 2:  # double support: the ZMP leaves the moved foot
                 sj["zmp_a"] = sj["zmp_a"] + inc
                 if final:
                     sj["zmp_b"] = sj["zmp_b"] + inc / 2
@@ -218,10 +218,10 @@ class PlanMarcha:
 
     def pesos_pisadas(self, t):
         """
-        {índice del apoyo simple i: peso a}: el ZMP de referencia (y la región de soporte)
-        en t se mueve a·d si la pisada del apoyo simple i se mueve d (lo mismo que hace
-        ajustar_pisada). Para el MPC con pisadas como variables (Herdt et al. 2010).
-        Segmentos: 0 = DS inicial, SS en índices impares, DS en pares.
+        {index of single support i: weight a}: the reference ZMP (and the support region) at t moves
+        a·d if the footstep of single support i moves d (same as ajustar_pisada). For the MPC with
+        footsteps as variables (Herdt et al. 2010).
+        Segments: 0 = initial DS, SS at odd indices, DS at even ones.
         """
         j = self.indice_segmento(t)
         sg = self.segmentos[j]
@@ -229,17 +229,17 @@ class PlanMarcha:
         final = j == len(self.segmentos) - 1
         w = {}
         if sg["tipo"] == "SS":
-            if j - 2 >= 1:  # pie de apoyo = el que pisó en j-2
+            if j - 2 >= 1:  # stance foot = the one that landed at j-2
                 w[j - 2] = 1.0
-        elif j >= 1:  # DS: el ZMP pasa del pie de j-3 al de j-1
+        elif j >= 1:  # DS: the ZMP moves from the foot of j-3 to the one of j-1
             w[j - 1] = s / 2 if final else s
             if j - 3 >= 1:
                 w[j - 3] = (1 - s) + (s / 2 if final else 0.0)
         return w
 
-    # ------------------------------------------------------------------ consultas
+    # ------------------------------------------------------------------ queries
     def indice_segmento(self, t):
-        """Fase en el instante t, con una tolerancia para el redondeo del reloj en las fronteras."""
+        """Phase at time t, with a tolerance for clock rounding at the boundaries."""
         return next(
             (k for k, sg in enumerate(self.segmentos) if t < sg['t1'] - 1e-10),
             len(self.segmentos) - 1,
@@ -254,12 +254,12 @@ class PlanMarcha:
         return sg["zmp_a"] + s * (sg["zmp_b"] - sg["zmp_a"])
 
     def region(self, t, plan=None, reparto_fijo=False):
-        """Región de soporte prevista en t (pies reducidos por el margen de seguridad)."""
+        """Planned support region at t (feet reduced by the safety margin)."""
         sg = self.segmento(t)
         plan = plan or sg["plan"]
         if reparto_fijo and sg['tipo'] == 'DS':
-            # Con el reparto de fuerzas fijo, el CoP está en la suma de Minkowski ponderada de las
-            # plantas: es una región interior a la envolvente y se mueve con las pisadas (pesos_pisadas).
+            # With a fixed force distribution, the CoP is in the weighted Minkowski sum of the soles:
+            # a region inside the hull that moves with the footsteps (pesos_pisadas).
             j = next(i for i, item in enumerate(self.segmentos) if item is sg)
             s = float(np.clip((t - sg['t0']) / (sg['t1'] - sg['t0']), 0, 1))
             if j == 0:
@@ -293,13 +293,13 @@ class PlanMarcha:
 
     def pie_libre(self, t, origen=None, con_giro=False, segmento=None):
         """
-        (pos, vel, R) deseados del pie en el aire durante el apoyo simple.
-        con_giro=True devuelve además la velocidad angular: (pos, vel, R, w).
+        Desired (pos, vel, R) of the foot in the air during single support.
+        con_giro=True also returns the angular velocity: (pos, vel, R, w).
         """
         sg = self.segmento(t) if segmento is None else segmento
         if sg['tipo'] != 'SS':
             raise ValueError(
-                'La referencia de vuelo requiere un segmento SS explícito en su extremo final'
+                'The swing reference needs an explicit SS segment at its final end'
             )
         f = sg["libre"]
         p0, R0 = origen if origen is not None else sg["plan"][f]
@@ -307,22 +307,22 @@ class PlanMarcha:
         T = (sg["t1"] - sg["t0"]) * self.fraccion_vuelo
         s = np.clip((t - sg["t0"]) / T, 0.0, 1.0)
         r = self.retraso_xy
-        sx = np.clip((s - r) / (1 - 2 * r), 0.0, 1.0)  # avance xy en el medio
+        sx = np.clip((s - r) / (1 - 2 * r), 0.0, 1.0)  # xy advance in the middle
         sig = 10 * sx**3 - 15 * sx**4 + 6 * sx**5
         dsig = (30 * sx**2 - 60 * sx**3 + 30 * sx**4) / (T * (1 - 2 * r)) if 0 < sx < 1 else 0.0
         pos = p0 + sig * (p1 - p0)
         vel = dsig * (p1 - p0)
         if '_tramo_xy' in sg:
             if origen is not None:
-                raise ValueError('El tramo XY replanteado ya tiene su origen C2')
+                raise ValueError('The replanned XY section already has its C2 origin')
             pos[:2], vel[:2], _ = self._estado_xy(sg, t)
         hz, vz, _ = altura_vuelo(s, T, self.altura, self.perfil_vertical)
         pos[2] = p0[2] + sig * (p1[2] - p0[2]) + hz
         vel[2] = dsig * (p1[2] - p0[2]) + vz
         if not con_giro:
             return pos, vel, R0
-        # orientación por la geodésica (giro alrededor de un eje fijo, perfil sigma)
+        # orientation along the geodesic (rotation about a fixed axis, sigma profile)
         eje_ang = pin.log3(np.asarray(R0).T @ np.asarray(R1))
         R = np.asarray(R0) @ pin.exp3(sig * eje_ang)
-        w = np.asarray(R0) @ (dsig * eje_ang)  # en ejes del mundo
+        w = np.asarray(R0) @ (dsig * eje_ang)  # in world axes
         return pos, vel, R, w

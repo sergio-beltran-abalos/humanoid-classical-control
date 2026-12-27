@@ -1,7 +1,7 @@
-"""Detección de contactos y reloj de la marcha.
+"""Contact detection and gait clock.
 
-Un pie cuenta como apoyado cuando su fuerza supera un umbral durante varios pasos, para
-no cambiar de apoyo por ruido.
+A foot counts as supported when its force is above a threshold for several steps, so that
+noise does not change the support.
 """
 
 import numpy as np
@@ -10,7 +10,7 @@ import numpy as np
 class DetectorContactos:
     def __init__(self, peso, dt, fraccion_on=0.02, fraccion_off=0.01, persistencia=0.02):
         if peso <= 0 or dt <= 0 or not 0 <= fraccion_off < fraccion_on:
-            raise ValueError("Parámetros de contacto inválidos")
+            raise ValueError("Invalid contact parameters")
         self.on, self.off = peso * fraccion_on, peso * fraccion_off
         self.dt, self.persistencia = dt, persistencia
         self.activo = {f: False for f in "LR"}
@@ -20,7 +20,7 @@ class DetectorContactos:
         for f in "LR":
             fuerza = float(fuerzas[f])
             if not np.isfinite(fuerza) or fuerza < 0:
-                raise ValueError("Fuerza normal inválida")
+                raise ValueError("Invalid normal force")
             candidato = fuerza >= (self.off if self.activo[f] else self.on)
             if candidato == self.activo[f]:
                 self.tiempo[f] = 0.0
@@ -37,15 +37,15 @@ class ContactoNoConfirmado(RuntimeError):
 
 
 class RelojMarcha:
-    """Reloj del plan que espera a que el pie de apoyo cargue peso.
+    """Plan clock that waits for the stance foot to take load.
 
-    Al terminar el doble apoyo, si el siguiente pie todavía no pisa, el reloj se detiene. Si
-    el contacto no llega en un tiempo límite, la prueba se corta.
+    At the end of double support, if the next foot has not landed yet, the clock stops. If the
+    contact does not arrive within a time limit, the trial is stopped.
     """
 
     def __init__(self, dt, espera_max=0.6):
         if not np.isfinite(dt) or dt <= 0 or not np.isfinite(espera_max) or espera_max < 0:
-            raise ValueError('Parámetros del reloj inválidos')
+            raise ValueError('Invalid clock parameters')
         self.dt, self.espera_max = dt, espera_max
         self.t, self.espera, self.espera_total = 0.0, 0.0, 0.0
         self.eventos = []
@@ -61,8 +61,8 @@ class RelojMarcha:
             evento['retraso_s'] = self.t_fisico - evento.pop('t_previsto_fisico')
             self.eventos.append(evento)
             self.pendiente = None
-        # Multiplicación por contador entero: acumular dt introduce errores que
-        # cambian de lado los nodos del horizonte justo en un cambio de contacto.
+        # Multiplication by an integer counter: accumulating dt adds errors that move the
+        # horizon nodes to the other side right at a contact change.
         siguiente = min((self.tick + 1) * self.dt, plan.duracion)
         actual = plan.segmento(self.t)
         if actual['tipo'] == 'SS' and actual['apoyo'][0] not in contactos:
@@ -85,8 +85,8 @@ class RelojMarcha:
                 self.espera_total += self.dt
                 if self.espera > self.espera_max:
                     raise ContactoNoConfirmado(
-                        f"Paso {nuevo['paso']}: pie de apoyo {apoyo} sin carga confirmada "
-                        f"tras {self.espera_max:.2f} s de transferencia"
+                        f"Step {nuevo['paso']}: stance foot {apoyo} without confirmed load "
+                        f"after {self.espera_max:.2f} s of transfer"
                     )
                 return self.t
         self.espera = 0.0
@@ -103,7 +103,7 @@ def iteraciones_fase(n, reloj=None, plan=None):
     if reloj is None:
         yield from range(n)
         return
-    # Cota finita independiente de que el contacto llegue o no.
+    # Finite bound, whether or not the contact arrives.
     extra = int(np.ceil(plan.n_pasos * reloj.espera_max / reloj.dt)) + 2
     for k in range(n + extra):
         if reloj.t >= plan.duracion - 1e-9:

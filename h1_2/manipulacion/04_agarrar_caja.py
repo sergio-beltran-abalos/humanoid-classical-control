@@ -1,33 +1,34 @@
 """
-Fase 3 (H1-2): tomar una caja con las dos manos y llevarla a otra mesa (de pie).
+Phase 3 (H1-2): pick up a box with both hands and move it to another table (standing).
 
-La caja (3 kg) está en una mesa de 1.00 m frente al robot y debe dejarse en otra igual a
-su derecha. El robot no camina: se agacha, aprieta la caja entre las palmas, la levanta,
-gira la cintura y la deposita. La caja se sostiene solo por fricción (sin dedos ni uniones fijas).
+The box (3 kg) is on a 1.00 m table in front of the robot and must be left on an equal one
+to its right. The robot does not walk: it squats, presses the box between the palms, lifts
+it, turns the waist and puts it down. The box is held only by friction (no fingers or fixed
+joints).
 
-Base teórica (igual que la Fase 2):
-  - Clase 06: control cinemático jerárquico con HQP (ProxQP).
-  - Clase 07: CoM, CoP y polígono de soporte como medidas de balance.
-  - Agarre por fricción: 2 mu N >= m g con la caja quieta. No considera el giro de la
-    caja ni su aceleración, por eso se aprieta con más fuerza.
-  - Carga conocida: al tomar la caja, su masa e inercia se suman al modelo de
-    Pinocchio (a las muñecas). Así la tarea del CoM controla el CoM de robot + caja y
-    el robot se inclina hacia atrás para compensarla.
-  - Brazos por torque (humanoide/brazos.py): tau = g(q) + Kp e + Kd de + J^T f. Un
-    servo de posición no regula directamente la fuerza; J^T f aporta una fuerza
-    nominal N = factor * N_min (factor 2 por defecto), sin realimentación de fuerza.
+Theory (same as Phase 2):
+  - Class 06: hierarchical kinematic control with HQP (ProxQP).
+  - Class 07: CoM, CoP and support polygon as balance measures.
+  - Friction grasp: 2 mu N >= m g with the box at rest. It ignores the rotation and
+    acceleration of the box, so the grip is stronger than that.
+  - Known load: once the box is held, its mass and inertia are added to the Pinocchio model
+    (at the wrists). The CoM task then controls the CoM of robot + box and the robot leans
+    back to compensate.
+  - Arms in torque control (humanoide/brazos.py): tau = g(q) + Kp e + Kd de + J^T f. A
+    position servo does not regulate force directly; J^T f adds a nominal force
+    N = factor * N_min (factor 2 by default), without force feedback.
 
-Jerarquía de tareas (de mayor a menor prioridad):
-  1) Pies (6D x 2) > 2) CoM xy > 3) Palmas (posición, 2 x 3D) >
-  4) Palmas (orientación) > 5) Pelvis (orientación) > 6) Postura
+Task hierarchy (highest to lowest priority):
+  1) Feet (6D x 2) > 2) CoM xy > 3) Palms (position, 2 x 3D) >
+  4) Palms (orientation) > 5) Pelvis (orientation) > 6) Posture
 
-Uso (entorno pibot, desde esta carpeta):
-  python 04_agarrar_caja.py                       # con ventana
+Usage (pibot environment, from this folder):
+  python 04_agarrar_caja.py                       # with window
   python 04_agarrar_caja.py --sin-gui
-  python 04_agarrar_caja.py --masa 5              # caja más pesada
-  python 04_agarrar_caja.py --apriete 1.2         # apretar solo 1.2 N_min
-  python 04_agarrar_caja.py --sin-carga-en-modelo # comparación: el modelo ignora la caja
-  python 04_agarrar_caja.py --agarre restriccion  # agarre ideal (unión fija), de respaldo
+  python 04_agarrar_caja.py --masa 5              # heavier box
+  python 04_agarrar_caja.py --apriete 1.2         # grip with only 1.2 N_min
+  python 04_agarrar_caja.py --sin-carga-en-modelo # comparison: the model ignores the box
+  python 04_agarrar_caja.py --agarre restriccion  # ideal grasp (fixed joint), as a backup
 """
 
 import argparse
@@ -62,47 +63,47 @@ SIM_DT = 0.002
 CONTROL_DT = 0.01
 N_SUBSTEPS = int(round(CONTROL_DT / SIM_DT))
 
-# Ganancias de las tareas
+# Task gains
 K_PIES, K_COM, K_PALMAS, K_ORI, K_PELVIS, K_POSTURA = 5.0, 10.0, 5.0, 3.0, 2.0, 1.0
-# Lazo externo de balance (integral del error de CoM). Aquí va apagado: con la caja, KI = 2
-# hace oscilar al robot y cae al girar. Se puede probar con --ki.
+# Outer balance loop (integral of the CoM error). It is off here: with the box, KI = 2
+# makes the robot oscillate and fall when turning. It can be tested with --ki.
 KI_COM, CORR_MAX = 0.0, 0.03
 
-# Estación de trabajo
-X_CAJA = 0.38  # distancia del eje del robot al centro de la caja al tomarla [m]
-BORDE_MESA = 0.26  # distancia del eje del robot al borde de la mesa de recogida
-X_ENTREGA = 0.40  # distancia al centro de la caja al dejarla [m]
-BORDE_ENTREGA = 0.36  # borde de la mesa de entrega. A 0.26 m el codo derecho
-# chocaba con ella al agacharse para tomar la caja.
-INCL_PALMA = 0.0  # inclinación del antebrazo (giro sobre la normal de la
-# palma; la cara de agarre sigue vertical). Con 0.5 rad los
-# codos suben y los brazos tocan el borde de la caja.
-ALTURA_RECOGER = 1.00  # mesa de recogida (frente). Con 0.90 m la pelvis baja a
-# 0.76 m, las rodillas llegan a 300 Nm y los pies deslizan
-# 15 mm; con 1.00 m: pelvis 0.82 m y deslizamiento ~5 mm.
-ALTURA_ENTREGAR = 1.00  # mesa de entrega (derecha). Con 1.05 m las muñecas rozan
-# la caja al retirarse.
+# Workstation
+X_CAJA = 0.38  # distance from the robot axis to the box center when picking it up [m]
+BORDE_MESA = 0.26  # distance from the robot axis to the edge of the pickup table
+X_ENTREGA = 0.40  # distance to the box center when putting it down [m]
+BORDE_ENTREGA = 0.36  # edge of the delivery table. At 0.26 m the right elbow
+# hit it when squatting to pick up the box.
+INCL_PALMA = 0.0  # forearm tilt (rotation about the palm normal;
+# the gripping face stays vertical). With 0.5 rad the elbows
+# go up and the arms touch the edge of the box.
+ALTURA_RECOGER = 1.00  # pickup table (front). With 0.90 m the pelvis goes down to
+# 0.76 m, the knees reach 300 Nm and the feet slide
+# 15 mm; with 1.00 m: pelvis at 0.82 m and ~5 mm of slip.
+ALTURA_ENTREGAR = 1.00  # delivery table (right). With 1.05 m the wrists brush
+# the box when they move away.
 YAW_ENTREGAR = np.deg2rad(-80)
-HOLGURA = 0.05  # separación de cada palma a la caja antes de apretar [m]
-APRIETE = 0.003  # la referencia de cada palma entra 3 mm en la caja [m]
-# (la fuerza de apriete la pone J^T f, no este valor)
-ELEVACION = 0.06  # altura extra al transportar sobre la mesa de entrega [m]
-# Pose de "guardia" para girar de vuelta tras soltar la caja: manos altas y cerca del
-# pecho, antebrazos casi verticales. Así todo el brazo queda más cerca del eje del robot
-# (< 0.27 m) que la cara de la caja (0.28 m) y el giro no puede tocarla. Probado:
-#  - retroceder a la misma altura con las manos separadas: el brazo derecho barre un
-#    arco de radio ~0.28 m y empuja la caja;
-#  - subir sobre la caja con antebrazos horizontales: pelvis inclinada 34° (inalcanzable).
+HOLGURA = 0.05  # distance from each palm to the box before gripping [m]
+APRIETE = 0.003  # the reference of each palm goes 3 mm into the box [m]
+# (the grip force comes from J^T f, not from this value)
+ELEVACION = 0.06  # extra height to carry the box over the delivery table [m]
+# "Guard" pose to turn back after releasing the box: hands high and near the chest,
+# forearms almost vertical. The whole arm is then closer to the robot axis (< 0.27 m)
+# than the box face (0.28 m) and the turn cannot touch it. Tested:
+#  - moving back at the same height with the hands apart: the right arm sweeps an arc
+#    of radius ~0.28 m and pushes the box;
+#  - going up over the box with horizontal forearms: pelvis tilted 34° (unreachable).
 R_GUARDIA, Z_GUARDIA, INCL_GUARDIA = 0.18, 1.28, -1.2
-MEDIO_ANCHO_GUARDIA = 0.13  # palmas en guardia más juntas: codos pegados al tronco
-RAMPA_CARGA = 0.4  # fracción de "levantar" en que la masa entra al modelo
-BUSQUEDA_ENTREGA_S = 2.0  # espera acotada para transferir peso al destino
-VELOCIDAD_ENTREGA = 0.005  # descenso de referencia durante búsqueda [m/s]
-DESCENSO_ENTREGA_MAX = 0.01  # límite de búsqueda [m]; no mueve directamente la caja
+MEDIO_ANCHO_GUARDIA = 0.13  # palms closer together in guard: elbows next to the trunk
+RAMPA_CARGA = 0.4  # fraction of "levantar" in which the mass enters the model
+BUSQUEDA_ENTREGA_S = 2.0  # bounded wait to transfer the weight to the table
+VELOCIDAD_ENTREGA = 0.005  # reference descent during the search [m/s]
+DESCENSO_ENTREGA_MAX = 0.01  # search limit [m]; it does not move the box directly
 
-TAREAS = ("Pies", "CoM", "Palmas", "Orientacion", "Pelvis", "Postura")
+TAREAS = ("Feet", "CoM", "Palms", "Orientation", "Pelvis", "Posture")
 CAMARA = dict(objetivo=(0.15, -0.15, 0.8), distancia=2.6, yaw=225, pitch=-25)
-# Fases en que las manos no deben tocar la caja (antes de tomarla y después de soltarla)
+# Phases in which the hands must not touch the box (before the grip and after the release)
 FASES_SIN_CAJA = ("inicio", "acercar", "retirar", "regresar", "volver", "final")
 CAMARA_GUI = (2.6, 225, -25, [0.15, -0.15, 0.8])
 CARPETA_RES = os.path.join(CARPETA_PROYECTO, "resultados")
@@ -114,19 +115,19 @@ def rz(yaw):
 
 
 def suave(s):
-    """Perfil quíntico h(s) (velocidad y aceleración nulas en los extremos)."""
+    """Quintic profile h(s) (zero velocity and acceleration at both ends)."""
     s = float(np.clip(s, 0.0, 1.0))
     return 10 * s**3 - 15 * s**4 + 6 * s**5
 
 
 def interp_rot(R0, R1, h):
-    """Interpolación geodésica de rotaciones: R0 exp(h log(R0^T R1))."""
+    """Geodesic interpolation of rotations: R0 exp(h log(R0^T R1))."""
     return R0 @ pin.exp3(h * pin.log3(R0.T @ R1))
 
 
 # ============================================================================
-# Referencias: cada fase da, para s en [0, 1], las posiciones deseadas de las dos
-# palmas, su orientación y la pose deseada de la caja (si la lleva).
+# References: each phase gives, for s in [0, 1], the desired positions of both palms,
+# their orientation and the desired pose of the box (if it is held).
 # ============================================================================
 def ry(a):
     c, s = np.cos(a), np.sin(a)
@@ -135,9 +136,9 @@ def ry(a):
 
 def palmas_de_caja(c, yaw, medio_ancho, incl=INCL_PALMA):
     """
-    Palmas a cada lado de una caja con centro c y orientación yaw. Orientación deseada
-    de las palmas: Rz(yaw) Ry(incl), es decir, la normal de la palma (eje y) paralela
-    al eje y de la caja; incl > 0 inclina el antebrazo hacia abajo, < 0 hacia arriba.
+    Palms on each side of a box with center c and orientation yaw. Desired palm orientation:
+    Rz(yaw) Ry(incl), i.e. the palm normal (y axis) parallel to the y axis of the box; incl > 0
+    tilts the forearm down, < 0 up.
     """
     R = rz(yaw)
     return ({"L": c + R @ [0, medio_ancho, 0], "R": c + R @ [0, -medio_ancho, 0]}, R @ ry(incl))
@@ -157,7 +158,7 @@ def construir_fases(palmas0, R_palmas0, dims):
     F = []
 
     def fase(nombre, etiqueta, titulo, texto, color, T, ref, fuerza=lambda s: 0.0, **extra):
-        # fuerza(s): fracción de la fuerza de apriete nominal en la fase
+        # fuerza(s): fraction of the nominal grip force in the phase
         F.append(
             dict(
                 nombre=nombre,
@@ -175,7 +176,7 @@ def construir_fases(palmas0, R_palmas0, dims):
     def lleno(s):
         return 1.0
 
-    # ref(s) -> (palmas {"L","R"}, R_palmas {"L","R"}, centro_caja_des o None, yaw_des)
+    # ref(s) -> (palms {"L","R"}, R_palms {"L","R"}, centro_caja_des or None, yaw_des)
     def quieto(s):
         return palmas0, R_palmas0, None, None
 
@@ -218,7 +219,7 @@ def construir_fases(palmas0, R_palmas0, dims):
         return P, {"L": R, "R": R}, None, None
 
     def retirar(s):
-        # de junto a la caja (palmas abiertas, por fuera de sus lados) a la guardia
+        # from next to the box (open palms, outside its sides) to the guard pose
         h = suave(s)
         r = (1 - h) * X_ENTREGA + h * R_GUARDIA
         z = (1 - h) * (z_ent + 0.003 - ajuste_entrega['dz']) + h * Z_GUARDIA
@@ -228,7 +229,7 @@ def construir_fases(palmas0, R_palmas0, dims):
         return P, {"L": R, "R": R}, None, None
 
     def regresar(s):
-        # gira de vuelta al frente en guardia (el brazo no alcanza la caja)
+        # turns back to the front in guard (the arm does not reach the box)
         yaw = (1 - suave(s)) * YAW_ENTREGAR
         P, R = palmas_de_caja(
             en_arco(yaw, Z_GUARDIA, R_GUARDIA), yaw, MEDIO_ANCHO_GUARDIA, INCL_GUARDIA
@@ -240,7 +241,7 @@ def construir_fases(palmas0, R_palmas0, dims):
     )
 
     def volver(s):
-        # de vuelta a la pose inicial de las palmas (interpolación suave, sin saltos)
+        # back to the initial palm pose (smooth interpolation, no jumps)
         h = suave(s)
         return (
             {k: (1 - h) * P_frente[k] + h * palmas0[k] for k in "LR"},
@@ -252,28 +253,28 @@ def construir_fases(palmas0, R_palmas0, dims):
     AZ, NA, MO, GR, VE = vis.AZUL, vis.NARANJA, [0.55, 0.1, 0.7], vis.GRIS, vis.VERDE
     fase(
         "inicio",
-        "inicio",
-        "Inicio: de pie frente a la mesa de recogida",
-        f"Caja de carton en la mesa ({ALTURA_RECOGER:.2f} m); el HQP mantiene la postura",
+        "start",
+        "Start: standing in front of the pickup table",
+        f"Cardboard box on the table ({ALTURA_RECOGER:.2f} m); the HQP holds the posture",
         GR,
         1.0,
         quieto,
     )
     fase(
         "acercar",
-        "acercar",
-        "Acercar las manos a los lados de la caja",
-        f"Tarea 3 (palmas) baja las manos a {100*HOLGURA:.0f} cm de la caja: el robot "
-        "se agacha solo",
+        "approach",
+        "Move the hands to the sides of the box",
+        f"Task 3 (palms) lowers the hands to {100*HOLGURA:.0f} cm from the box: the robot "
+        "squats by itself",
         AZ,
         3.5,
         acercar,
     )
     fase(
         "apretar",
-        "apretar",
-        "Apretar la caja entre las palmas",
-        "Las palmas tocan la caja y la fuerza de apriete J^T f sube hasta N",
+        "grip",
+        "Press the box between the palms",
+        "The palms touch the box and the grip force J^T f rises to N",
         NA,
         1.5,
         apretar,
@@ -282,9 +283,9 @@ def construir_fases(palmas0, R_palmas0, dims):
     )
     fase(
         "levantar",
-        "levantar",
-        "Levantar la caja",
-        "Solo la friccion sostiene la caja; su masa entra al modelo en rampa",
+        "lift",
+        "Lift the box",
+        "Only friction holds the box; its mass enters the model as a ramp",
         NA,
         2.0,
         levantar,
@@ -293,9 +294,9 @@ def construir_fases(palmas0, R_palmas0, dims):
     )
     fase(
         "girar",
-        "girar",
-        f"Girar {abs(np.rad2deg(YAW_ENTREGAR)):.0f} grados hacia la " "mesa de entrega",
-        "La cintura gira; el CoM (robot + caja) se mantiene fijo",
+        "turn",
+        f"Turn {abs(np.rad2deg(YAW_ENTREGAR)):.0f} degrees towards the " "delivery table",
+        "The waist turns; the CoM (robot + box) stays fixed",
         MO,
         3.0,
         girar,
@@ -303,9 +304,9 @@ def construir_fases(palmas0, R_palmas0, dims):
     )
     fase(
         "bajar",
-        "bajar",
-        f"Bajar la caja sobre la mesa de entrega ({ALTURA_ENTREGAR:.2f} m)",
-        "La caja se apoya suavemente en la mesa",
+        "lower",
+        f"Lower the box onto the delivery table ({ALTURA_ENTREGAR:.2f} m)",
+        "The box is placed gently on the table",
         MO,
         2.0,
         bajar,
@@ -314,9 +315,9 @@ def construir_fases(palmas0, R_palmas0, dims):
     )
     fase(
         "soltar",
-        "soltar",
-        "Soltar: abrir las palmas",
-        "La caja sale del modelo en rampa y la fuerza de apriete baja a 0",
+        "release",
+        "Release: open the palms",
+        "The box leaves the model as a ramp and the grip force goes down to 0",
         AZ,
         1.5,
         soltar,
@@ -326,32 +327,32 @@ def construir_fases(palmas0, R_palmas0, dims):
     )
     fase(
         "retirar",
-        "retirar",
-        "Retirar las manos",
-        "Manos en guardia: altas y cerca del pecho, lejos de la caja",
+        "retreat",
+        "Move the hands away",
+        "Hands in guard: high and near the chest, away from the box",
         AZ,
         2.5,
         retirar,
     )
     fase(
         "regresar",
-        "regresar",
-        "Girar de vuelta al frente",
-        "La cintura vuelve al frente sin tocar la caja entregada",
+        "turn back",
+        "Turn back to the front",
+        "The waist returns to the front without touching the delivered box",
         AZ,
         2.5,
         regresar,
     )
     fase(
         "volver",
-        "volver",
-        "Volver a la postura inicial",
-        "Las palmas vuelven a su pose inicial",
+        "return",
+        "Return to the initial posture",
+        "The palms return to their initial pose",
         GR,
         2.0,
         volver,
     )
-    fase("final", "final", "TERMINADO", "Caja transferida de una mesa a la otra", VE, 1.0, quieto)
+    fase("final", "end", "FINISHED", "Box moved from one table to the other", VE, 1.0, quieto)
     destino = (en_arco(YAW_ENTREGAR, z_ent, X_ENTREGA), YAW_ENTREGAR)
     return F, c_rec, destino
 
@@ -367,8 +368,8 @@ def yaw_de(R):
 
 
 def simular(robot, brazos, n):
-    """n pasos de simulación; el PD de los brazos se recalcula en cada paso.
-    Devuelve el CoP promediado (ponderado por fuerza) y la fuerza normal media."""
+    """n simulation steps; the arm PD is computed again at each step.
+    Returns the averaged CoP (weighted by force) and the mean normal force."""
     acc, f_acc = np.zeros(2), 0.0
     for _ in range(n):
         brazos.aplicar()
@@ -387,7 +388,7 @@ def main():
         "--servo",
         choices=("interpolado", "retenido", "coordinado"),
         default="coordinado",
-        help="coordinado (predeterminado): posición y referencias PD en torque; retenido: comparación anterior; interpolado: solo posición",
+        help="coordinado (default): position and PD references in torque; retenido: earlier comparison; interpolado: position only",
     )
     ap.add_argument("--masa", type=float, default=almacen.MASA_CAJA)
     ap.add_argument("--agarre", choices=("friccion", "restriccion"), default="friccion")
@@ -395,33 +396,33 @@ def main():
         "--apriete",
         type=float,
         default=2.0,
-        help="fuerza de apriete por palma, en múltiplos de N_min",
+        help="grip force per palm, in multiples of N_min",
     )
     ap.add_argument(
         "--sin-carga-en-modelo",
         action="store_true",
-        help="no agrega la caja al modelo (comparación)",
+        help="do not add the box to the model (comparison)",
     )
-    ap.add_argument("--sufijo", default="", help="sufijo para los nombres de las figuras")
-    ap.add_argument("--ki", type=float, default=KI_COM, help="ganancia del lazo externo de CoM")
+    ap.add_argument("--sufijo", default="", help="suffix for the figure names")
+    ap.add_argument("--ki", type=float, default=KI_COM, help="gain of the outer CoM loop")
     args = ap.parse_args()
     gui = not args.sin_gui
     os.makedirs(CARPETA_RES, exist_ok=True)
     dims = almacen.DIMS_CAJA
 
-    # ------------------------------------------------------------ escena
+    # ------------------------------------------------------------ scene
     robot = Robot(gui=gui, sim_dt=SIM_DT)
     c = robot.client
     robot.agarre_modelado = "friccion"
-    modelo = Pin(robot.motor_names)  # modelo de referencia (lazo interno)
-    medido = Pin(robot.motor_names)  # modelo con el estado medido
+    modelo = Pin(robot.motor_names)  # reference model (inner loop)
+    medido = Pin(robot.motor_names)  # model with the measured state
     qa0 = postura_nominal(robot.motor_names)
     ids_mano = {lado: [robot.link_ids[n] for n in GRIP_LINKS[lado]] for lado in "LR"}
-    # Manos "de goma". spinningFriction: fricción de giro alrededor de la normal del
-    # contacto. Sin ella la caja rota libremente alrededor del eje que une las dos palmas
-    # (contacto puntual); una palma real tiene área y resiste ~ mu N r (r ~ 3 cm).
-    # Preservar materiales de muñecas y antebrazos del modelo original.
-    # El codo conserva su material, pero no se cuenta como contacto de palma.
+    # "Rubber" hands. spinningFriction: friction against rotation about the contact normal.
+    # Without it the box rotates freely about the axis that joins the palms (point contact);
+    # a real palm has area and resists ~ mu N r (r ~ 3 cm).
+    # The materials of wrists and forearms of the original model are kept.
+    # The elbow keeps its material, but it does not count as palm contact.
     ids_material = sum(ids_mano.values(), []) + [
         robot.link_ids[f"{lado}_elbow_link"] for lado in ("left", "right")
     ]
@@ -455,10 +456,10 @@ def main():
     caja = almacen.crear_caja(c, c_rec + [0, 0, 0.002], 0.0, dims, args.masa)
     robot.observar_objeto(caja, ids_mano)
 
-    # Brazos por torque desde aquí; el resto sigue con servo de posición
+    # Arms in torque control from here; the rest stays with position servos
     brazos = ControlBrazos(robot)
     ip = brazos.idx_pos
-    for _ in range(int(0.3 / CONTROL_DT)):  # la caja se asienta en la mesa
+    for _ in range(int(0.3 / CONTROL_DT)):  # the box settles on the table
         st = robot.get_state()
         medido.update(st["xb"], st["quat_b"], st["qa"])
         brazos.referencia(qa0, np.zeros(len(qa0)), brazos.feedforward(medido, 0.0)[0])
@@ -468,21 +469,21 @@ def main():
     n_min = args.masa * 9.81 / (2 * mu)
     n_apriete = args.apriete * n_min
     print(
-        f"Caja {args.masa:.1f} kg, mu = {mu:.2f}: fuerza normal mínima por palma "
-        f"N_min = m g / (2 mu) = {n_min:.1f} N; se aprieta con {n_apriete:.1f} N"
+        f"Box {args.masa:.1f} kg, mu = {mu:.2f}: minimum normal force per palm "
+        f"N_min = m g / (2 mu) = {n_min:.1f} N; grip force {n_apriete:.1f} N"
     )
 
-    # ------------------------------------------------------------ tareas
-    t_pies = Task("Pies", "soporte", K_PIES).set_support(["L", "R"], pies0)
+    # ------------------------------------------------------------ tasks
+    t_pies = Task("Feet", "soporte", K_PIES).set_support(["L", "R"], pies0)
     t_com = Task("CoM", "com", K_COM, ejes="xy").set_reference(com0[:2])
     marcos = [PALM_FRAMES["L"], PALM_FRAMES["R"]]
-    t_palmas = Task("Palmas", "posiciones", K_PALMAS, frames=marcos)
+    t_palmas = Task("Palms", "posiciones", K_PALMAS, frames=marcos)
     t_palmas.set_reference(np.r_[palmas0["L"], palmas0["R"]])
-    t_ori = Task("Orientacion", "orientaciones", K_ORI, frames=marcos)
+    t_ori = Task("Orientation", "orientaciones", K_ORI, frames=marcos)
     t_ori.set_reference([R_palmas0["L"], R_palmas0["R"]])
     t_pelvis = Task("Pelvis", "orientacion", K_PELVIS, frame=BASE_FRAME)
     t_pelvis.set_reference(modelo.pose(BASE_FRAME)[1])
-    t_post = Task("Postura", "postura", K_POSTURA).set_reference(qa0)
+    t_post = Task("Posture", "postura", K_POSTURA).set_reference(qa0)
 
     ctrl = Controlador(modelo.nv, dt=CONTROL_DT)
     robot.controlador_hqp = ctrl
@@ -490,7 +491,7 @@ def main():
     for t in (t_pies, t_com, t_palmas, t_ori, t_pelvis, t_post):
         ctrl.add_task(t)
     jerarquia = "  >  ".join(f"{i+1}) {n}" for i, n in enumerate(ctrl.task_names()))
-    print("Jerarquía HQP:", jerarquia)
+    print("HQP hierarchy:", jerarquia)
 
     idx = {n: robot.motor_names.index(n) for n in robot.motor_names}
     claves = [
@@ -549,9 +550,9 @@ def main():
     robot.marcar_inicio_tarea()
     for i_fase, F in enumerate(fases, start=1):
         print(f"[{i_fase:2d}/{len(fases)}] {F['titulo']}")
-        hud.texto(0, f"Fase 3 - paso {i_fase}/{len(fases)}: {F['titulo']}", F["color"], 1.5)
+        hud.texto(0, f"Phase 3 - step {i_fase}/{len(fases)}: {F['titulo']}", F["color"], 1.5)
         hud.texto(1, F["texto"], vis.GRIS, 1.15)
-        hud.texto(4, "HQP (clase 06): " + jerarquia, vis.GRIS, 1.0)
+        hud.texto(4, "HQP (class 06): " + jerarquia, vis.GRIS, 1.0)
         if F.get("soltar_al_inicio"):
             confirmar_apoyo_caja(c, caja, mesas[2])
             if carga_activa and not F.get("rampa_descarga"):
@@ -564,7 +565,7 @@ def main():
             robot.t_suelta = robot.t_fisico
             tomada = False
         if F.get("sin_palmas"):
-            for n in ("Palmas", "Orientacion"):
+            for n in ("Palms", "Orientation"):
                 ctrl.remove_task(n)
             t_post.gain = 2.0
         N = int(round(F["T"] / CONTROL_DT))
@@ -582,12 +583,12 @@ def main():
                 apoyo_persistente = apoyo_persistente + 1 if fuerza >= 0.5 * args.masa * 9.81 else 0
                 if apoyo_persistente >= 5:
                     print(
-                        f"   Apoyo de entrega confirmado 50 ms; descenso adicional de referencia "
+                        f"   Table support confirmed for 50 ms; extra reference descent "
                         f"{1000*F['ajuste_entrega']['dz']:.1f} mm"
                     )
                     break
-                # Al tocar la mesa se transfiere el peso con el agarre todavía cerrado; si no, las manos
-                # siguen sosteniendo la caja.
+                # When the box touches the table the weight is transferred with the grip still closed;
+                # otherwise the hands would keep holding it.
                 if fuerza >= 1.0 and medido.masa_carga > 0:
                     tiempo_transferencia += CONTROL_DT
                     fraccion = 1.0 - suave(tiempo_transferencia / 0.5)
@@ -604,15 +605,15 @@ def main():
                     )
                 args.descenso_entrega_m = F['ajuste_entrega']['dz']
 
-            # 1. Medición y lazo externo de balance
+            # 1. Measurement and outer balance loop
             st = robot.get_state()
             medido.update(st["xb"], st["quat_b"], st["qa"])
             err_rel = com_relativo(medido) - com_relativo(modelo)
             corr = np.clip(corr - args.ki * err_rel * CONTROL_DT, -CORR_MAX, CORR_MAX)
 
-            # Carga en rampa: la masa de la caja entra al modelo mientras pasa de la
-            # mesa a las manos (al inicio de "levantar"). Meterla de golpe da un pico de
-            # torque en el tobillo (la tarea del CoM salta 1.6 cm).
+            # Load ramp: the box mass enters the model while it moves from the table to the
+            # hands (start of "levantar"). Adding it at once gives an ankle torque peak
+            # (the CoM task jumps 1.6 cm).
             if (
                 F.get("rampa_carga")
                 and tomada
@@ -625,8 +626,8 @@ def main():
                     m.quitar_carga()
                     m.poner_carga(frac * args.masa, pos_caja, R_caja, dims)
                 carga_activa = True
-            # Descarga en rampa al soltar (quitarla de golpe mueve la referencia del CoM
-            # ~1.6 cm en un paso y el tobillo da un pico de torque)
+            # Unload ramp at release (removing it at once moves the CoM reference ~1.6 cm
+            # in one step and the ankle gives a torque peak)
             if F.get("rampa_descarga") and carga_activa:
                 frac = 1.0 - suave(min(s / RAMPA_CARGA, 1.0))
                 pos_caja, R_caja = almacen.pose_caja(c, caja)
@@ -636,7 +637,7 @@ def main():
                         m.poner_carga(frac * masa_descarga_inicio, pos_caja, R_caja, dims)
                 carga_activa = frac > 0
 
-            # 2. Referencias
+            # 2. References
             P, Rp, c_des, yaw_des = F["ref"](s)
             P_sig = F["ref"](s_sig)[0]
             t_com.set_reference(com0[:2] + corr)
@@ -645,23 +646,23 @@ def main():
                 t_palmas.set_reference(ref, (np.r_[P_sig["L"], P_sig["R"]] - ref) / CONTROL_DT)
                 t_ori.set_reference([Rp["L"], Rp["R"]])
 
-            # 3. HQP e integración del modelo de referencia
+            # 3. HQP and integration of the reference model
             dq = ctrl.get_control(modelo)
             modelo.integrate(dq, CONTROL_DT)
 
-            # 4. Brazos por torque (g + PD + J^T f), resto con servos; simulación
+            # 4. Arms in torque (g + PD + J^T f), the rest with servos; simulation
             f_ap = n_apriete * F["fuerza"](s)
             tau_ff, tau_g, tau_ap = brazos.feedforward(medido, f_ap)
             brazos.referencia(modelo.qa, dq[6:], tau_ff)
             robot.set_joints_parcial(ip, modelo.qa[ip], dq[6:][ip])
             cop, fz = simular(robot, brazos, N_SUBSTEPS)
 
-            # 5. Medición
+            # 5. Measurement
             st = robot.get_state()
             medido.update(st["xb"], st["quat_b"], st["qa"])
             com = medido.com()[0]
             pos_caja, R_caja = almacen.pose_caja(c, caja)
-            # CoM solo del robot (sin la caja) para comparar
+            # CoM of the robot alone (without the box) to compare
             com_robot = (medido.mass * com - medido.masa_carga * pos_caja) / (
                 medido.mass - medido.masa_carga
             )
@@ -669,21 +670,21 @@ def main():
             pies = medido.feet()
             rpy = np.array(p.getEulerFromQuaternion(st["quat_b"].tolist()))
             fp = almacen.fuerzas_palmas(c, robot.body_id, caja, ids_mano)
-            # Contactos no deseados: robot contra las mesas, o la caja tocada por un
-            # eslabón que no es de las manos
+            # Unwanted contacts: robot against the tables, or the box touched by a
+            # link that does not belong to the hands
             malos = [
-                (nombre_link[ct[3]], "mesa")
+                (nombre_link[ct[3]], "table")
                 for m in mesas
                 for ct in p.getContactPoints(bodyA=robot.body_id, bodyB=m, physicsClientId=c)
             ]
             malos += [
-                (nombre_link[ct[3]], "caja")
+                (nombre_link[ct[3]], "box")
                 for ct in p.getContactPoints(bodyA=robot.body_id, bodyB=caja, physicsClientId=c)
                 if ct[3] not in ids_mano_todos or F["nombre"] in FASES_SIN_CAJA
             ]
             for clave in set(malos):
                 if clave not in contactos_malos:
-                    print(f"   ! contacto no deseado t={t_global:.2f} s: {clave[0]} con {clave[1]}")
+                    print(f"   ! unwanted contact t={t_global:.2f} s: {clave[0]} with {clave[1]}")
                 contactos_malos[clave] = contactos_malos.get(clave, 0) + 1
             log["n_malos"].append(len(malos))
             log["qa_ref"].append(modelo.qa.copy())
@@ -729,7 +730,7 @@ def main():
             log["roll"].append(rpy[0])
             log["pitch"].append(rpy[1])
             tau = st["tau"].copy()
-            tau[brazos.idx] = brazos.tau  # brazos: torque comandado
+            tau[brazos.idx] = brazos.tau  # arms: commanded torque
             log["tau"].append(tau)
             log["f_apriete"].append(f_ap)
             log["tau_g"].append(tau_g)
@@ -743,7 +744,7 @@ def main():
             )
             t_global += CONTROL_DT
 
-            # 6. Visualización
+            # 6. Display
             robot.dibujar_soporte(poligono, com)
             hud.marcadores(com, np.r_[com0[:2] + corr, com[2]], cop)
             if k % 5 == 0:
@@ -753,24 +754,24 @@ def main():
                 e_caja = (100 * np.linalg.norm(pos_caja - c_des)) if c_des is not None else np.nan
                 hud.texto(
                     2,
-                    f"t = {t_global:4.1f} s   caja: z = {pos_caja[2]:.3f} m, error "
-                    f"= {e_caja:.1f} cm   fuerza palmas L/R = {fp['L'][0]:.0f} / "
-                    f"{fp['R'][0]:.0f} N (minimo {n_min:.0f} N)",
+                    f"t = {t_global:4.1f} s   box: z = {pos_caja[2]:.3f} m, error "
+                    f"= {e_caja:.1f} cm   palm force L/R = {fp['L'][0]:.0f} / "
+                    f"{fp['R'][0]:.0f} N (minimum {n_min:.0f} N)",
                     vis.AZUL,
                     1.1,
                 )
                 color_bal = vis.VERDE if min(m_com, m_cop) > 0.01 else vis.ROJO
                 hud.texto(
                     3,
-                    f"Balance: margen CoM (robot+caja) = {100*m_com:.1f} cm   "
-                    f"margen CoP = {100*m_cop:.1f} cm   masa en el modelo: "
+                    f"Balance: CoM margin (robot+box) = {100*m_com:.1f} cm   "
+                    f"CoP margin = {100*m_cop:.1f} cm   mass in the model: "
                     f"{medido.masa_carga:.1f} kg",
                     color_bal,
                     1.1,
                 )
                 hud.texto(
                     5,
-                    "Holguras w: "
+                    "Slacks w: "
                     + "   ".join(
                         f"{n} {log['w_' + n][-1]:.0e}"
                         for n in TAREAS
@@ -781,8 +782,8 @@ def main():
                 )
 
             if st["xb"][2] < 0.5 or np.any(np.abs(rpy[:2]) > np.deg2rad(40)):
-                print("¡Posible caída! Se detiene la secuencia.")
-                hud.texto(0, "CAIDA DETECTADA", vis.ROJO, 1.6)
+                print("Possible fall! The sequence stops.")
+                hud.texto(0, "FALL DETECTED", vis.ROJO, 1.6)
                 caido = True
                 break
             if gui:
@@ -791,13 +792,13 @@ def main():
             break
         if buscar_apoyo and apoyo_persistente < 5:
             raise RuntimeError(
-                'Entrega sin apoyo persistente: búsqueda agotada; no se abre el agarre'
+                'No persistent support at delivery: search exhausted; the grip does not open'
             )
 
-        # Al final de "apretar": la caja queda tomada
+        # End of "apretar": the box is held
         if F.get("tomar_al_final"):
-            # La masa de la caja se agrega al modelo en "levantar" (rampa), en la pose
-            # medida de la caja expresada en las palmas de cada modelo.
+            # The box mass is added to the model in "levantar" (ramp), at the measured
+            # box pose expressed in the palms of each model.
             confirmar_agarre(c, robot.body_id, caja, ids_mano, args.masa, mu)
             robot.t_agarre = robot.t_fisico
             tomada = True
@@ -827,8 +828,8 @@ def main():
                 )
             fp = almacen.fuerzas_palmas(c, robot.body_id, caja, ids_mano)
             print(
-                f"   Caja tomada: fuerza normal L = {fp['L'][0]:.1f} N, R = {fp['R'][0]:.1f} N"
-                f" (mínimo {n_min:.1f} N)"
+                f"   Box held: normal force L = {fp['L'][0]:.1f} N, R = {fp['R'][0]:.1f} N"
+                f" (minimum {n_min:.1f} N)"
             )
 
         vistas[F["nombre"]] = dict(
@@ -845,7 +846,7 @@ def main():
             )
         )
 
-    # ------------------------------------------------------------ resultados
+    # ------------------------------------------------------------ results
     for k in log:
         log[k] = np.asarray(log[k], dtype=float)
     os.makedirs(CARPETA_RES, exist_ok=True)
@@ -873,14 +874,14 @@ def main():
     )
     imprimir_resumen(log, caido, final, ctrl, robot, args, n_min, fases)
     rutas = graficas(log, fases, vistas, capturas, robot, n_min, args, mostrar=gui)
-    print("Gráficas guardadas en:", CARPETA_RES)
+    print("Plots saved in:", CARPETA_RES)
     for r in rutas:
         print("   ", os.path.basename(r))
 
     if gui:
         import matplotlib.pyplot as plt
 
-        print("\nCierra las ventanas de las gráficas y luego la de PyBullet para terminar.")
+        print("\nClose the plot windows and then the PyBullet window to finish.")
         plt.show()
         try:
             while p.isConnected(c):
@@ -920,50 +921,50 @@ def imprimir_resumen(log, caido, final, ctrl, robot, args, n_min, fases):
     err_caja = np.linalg.norm(log["caja"] - log["caja_des"], axis=1)
     tau_rel = np.abs(log["tau"]) / robot.tau_max
     print("\n" + "=" * 70)
-    print("RESULTADOS - Fase 3: tomar y transferir una caja (de pie)")
+    print("RESULTS - Phase 3: pick up and transfer a box (standing)")
     print("=" * 70)
     print(
-        f"Agarre: {args.agarre}   masa caja: {args.masa:.1f} kg   carga en el modelo: "
-        f"{'NO' if args.sin_carga_en_modelo else 'sí'}"
+        f"Grasp: {args.agarre}   box mass: {args.masa:.1f} kg   load in the model: "
+        f"{'NO' if args.sin_carga_en_modelo else 'yes'}"
     )
-    print(f"Robot sin caída                        : {'sí' if not caido else 'NO'}")
-    print(f"Caja entregada en la mesa (< 5 cm)     : {'SÍ' if final['ok'] else 'NO'}")
+    print(f"Robot without falling                     : {'yes' if not caido else 'NO'}")
+    print(f"Box delivered on the table (< 5 cm)       : {'YES' if final['ok'] else 'NO'}")
     print(
-        f"  posición final {final['pos']}  error = {100*final['err']:.2f} cm, "
-        f"error yaw = {final['err_yaw']:.1f}°, inclinación = {final['incl']:.1f}°"
+        f"  final position {final['pos']}  error = {100*final['err']:.2f} cm, "
+        f"yaw error = {final['err_yaw']:.1f}°, tilt = {final['incl']:.1f}°"
     )
-    print("-- Agarre --")
+    print("-- Grasp --")
     if llevando.any():
         print(
-            f"Error máx. caja vs referencia (llevándola): {100*np.nanmax(err_caja[llevando]):.2f} cm"
+            f"Max box vs reference error (carrying)     : {100*np.nanmax(err_caja[llevando]):.2f} cm"
         )
         fmin = np.minimum(log['fn_L'], log['fn_R'])[llevando]
         print(
-            f"Fuerza normal mín. por palma (llevándola) : {fmin.min():.1f} N   "
+            f"Min normal force per palm (carrying)      : {fmin.min():.1f} N   "
             f"(N_min = m g / 2 mu = {n_min:.1f} N)"
         )
-        print(f"Fuerza normal media por palma             : {fmin.mean():.1f} N")
-    print("-- Tareas del HQP --")
+        print(f"Mean normal force per palm                : {fmin.mean():.1f} N")
+    print("-- HQP tasks --")
     for n in TAREAS:
-        print(f"Holgura máx. w_{n:<12s}           : {np.nanmax(log['w_' + n]):.2e}")
+        print(f"Max slack w_{n:<12s} : {np.nanmax(log['w_' + n]):.2e}")
     print(
-        f"Error máx. palmas (modelo de referencia): {100*np.nanmax(log['err_palmas_ref']):.2f} cm"
+        f"Max palm error (reference model)          : {100*np.nanmax(log['err_palmas_ref']):.2f} cm"
     )
-    print(f"Error máx. de soporte (pies)            : {1000*log['error_soporte'].max():.2f} mm")
-    print(f"Fallas numéricas del HQP                : {getattr(ctrl, 'fallos', 0)}")
-    print("-- Balance (clase 07) --")
-    print(f"Margen mín. CoM (robot+caja) en el polígono: {100*np.nanmin(log['margen_CoM']):.2f} cm")
-    print(f"Margen mín. CoP en el polígono            : {100*np.nanmin(log['margen_CoP']):.2f} cm")
+    print(f"Max support error (feet)                  : {1000*log['error_soporte'].max():.2f} mm")
+    print(f"HQP numerical failures                    : {getattr(ctrl, 'fallos', 0)}")
+    print("-- Balance (class 07) --")
+    print(f"Min CoM margin (robot+box) in polygon     : {100*np.nanmin(log['margen_CoM']):.2f} cm")
+    print(f"Min CoP margin in the polygon             : {100*np.nanmin(log['margen_CoP']):.2f} cm")
     if llevando.any():
         d = np.nanmean(np.linalg.norm(log["com"][llevando, :2] - log["cop"][llevando], axis=1))
-        print(f"|CoM - CoP| medio llevando la caja        : {100*d:.2f} cm")
+        print(f"Mean |CoM - CoP| while carrying           : {100*d:.2f} cm")
     print(
-        f"Pelvis: z mín = {log['pelvis_z'].min():.3f} m   inclinación máx. = "
+        f"Pelvis: min z = {log['pelvis_z'].min():.3f} m   max tilt = "
         f"{np.rad2deg(max(np.abs(log['roll']).max(), np.abs(log['pitch']).max())):.1f}°"
     )
-    print("-- Torques (fracción del máximo del URDF) --")
-    print("   (resumen del log a 100 Hz; la media móvil es solo visualización)")
-    print("   Consultar *_actuadores.csv y *_diagnostico_torques.png para datos a 500 Hz.")
+    print("-- Torques (fraction of the URDF maximum) --")
+    print("   (summary of the 100 Hz log; the moving average is only for display)")
+    print("   See *_actuadores.csv and *_diagnostico_torques.png for 500 Hz data.")
     tau_filt = gr.filtrar(np.abs(log["tau"]), ventana=int(round(0.1 / CONTROL_DT)))
     for n in BRAZO + PIERNA_RESUMEN:
         i = robot.motor_names.index(n)
@@ -974,10 +975,10 @@ def imprimir_resumen(log, caido, final, ctrl, robot, args, n_min, fases):
         )
     e_q = np.abs(log["qa_ref"] - log["qa_med"])
     print(
-        f"Error máx. de seguimiento articular     : {np.rad2deg(e_q.max()):.2f}° "
-        f"(modelo de referencia vs robot)"
+        f"Max joint tracking error                  : {np.rad2deg(e_q.max()):.2f}° "
+        f"(reference model vs robot)"
     )
-    print(f"Violación de límites articulares       : {log['q_viol'].max():.1e} rad")
+    print(f"Joint limit violation                     : {log['q_viol'].max():.1e} rad")
     print("=" * 70)
 
 
@@ -985,86 +986,86 @@ def graficas(log, fases, vistas, capturas, robot, n_min, args, mostrar):
     plt = gr.preparar_matplotlib(mostrar)
     t, fz = log["t"], log["fase"]
     suf = args.sufijo
-    pie_fases = "Fases: " + "   ".join(f"{i+1}) {F['etiqueta']}" for i, F in enumerate(fases))
+    pie_fases = "Phases: " + "   ".join(f"{i+1}) {F['etiqueta']}" for i, F in enumerate(fases))
     rutas = []
 
     def pie(fig):
         fig.text(0.5, 0.005, pie_fases, ha="center", fontsize=8, color="0.3", wrap=True)
 
-    # 1. Caja: posición, orientación y fuerzas de agarre -------------------------
+    # 1. Box: position, orientation and grip forces ------------------------------
     fig, axs = plt.subplots(4, 1, figsize=(10, 10), sharex=True)
     for i, (eje, col) in enumerate(zip("xyz", ("tab:blue", "tab:orange", "tab:green"))):
-        axs[0].plot(t, log["caja"][:, i], color=col, label=f"caja {eje} medida")
-        axs[0].plot(t, log["caja_des"][:, i], "--", color=col, label=f"{eje} deseada")
-    axs[0].set_ylabel("posición [m]")
+        axs[0].plot(t, log["caja"][:, i], color=col, label=f"box {eje} measured")
+        axs[0].plot(t, log["caja_des"][:, i], "--", color=col, label=f"{eje} desired")
+    axs[0].set_ylabel("position [m]")
     axs[0].legend(loc="upper right", ncol=3, fontsize=8)
     axs[0].set_title(
-        "Caja: seguimiento de la trayectoria y fuerzas del agarre por fricción", pad=16
+        "Box: trajectory tracking and forces of the friction grasp", pad=16
     )
-    axs[1].plot(t, np.rad2deg(log["yaw_caja"]), label="yaw caja medido")
-    axs[1].plot(t, np.rad2deg(log["yaw_des"]), "--", label="yaw deseado")
+    axs[1].plot(t, np.rad2deg(log["yaw_caja"]), label="measured box yaw")
+    axs[1].plot(t, np.rad2deg(log["yaw_des"]), "--", label="desired yaw")
     axs[1].set_ylabel("yaw [°]")
     axs[1].legend(loc="upper right")
     err = 100 * np.linalg.norm(log["caja"] - log["caja_des"], axis=1)
-    axs[2].plot(t, err, color="k", label="error de posición de la caja")
+    axs[2].plot(t, err, color="k", label="box position error")
     axs[2].set_ylabel("[cm]")
     axs[2].legend(loc="upper right")
-    axs[3].plot(t, gr.filtrar(log["fn_L"]), label="palma izquierda")
-    axs[3].plot(t, gr.filtrar(log["fn_R"]), label="palma derecha")
-    axs[3].plot(t, log["f_apriete"], "k--", lw=1, label="fuerza de apriete comandada")
+    axs[3].plot(t, gr.filtrar(log["fn_L"]), label="left palm")
+    axs[3].plot(t, gr.filtrar(log["fn_R"]), label="right palm")
+    axs[3].plot(t, log["f_apriete"], "k--", lw=1, label="commanded grip force")
     axs[3].axhline(n_min, color="r", ls="--", label=r"$N_{min} = mg/(2\mu)$")
-    axs[3].set_ylabel("fuerza normal [N]")
+    axs[3].set_ylabel("normal force [N]")
     axs[3].legend(loc="upper right")
-    axs[3].set_xlabel("tiempo [s]")
+    axs[3].set_xlabel("time [s]")
     for i, ax in enumerate(axs):
         gr.sombrear_fases(ax, t, fz, etiquetas=(i == 0))
     pie(fig)
     fig.tight_layout(rect=[0, 0.03, 1, 1])
     rutas.append(gr.guardar(fig, CARPETA_RES, f"fase3_1_caja{suf}.png"))
 
-    # 2. Balance con carga -----------------------------------------------------------
+    # 2. Balance with load -----------------------------------------------------------
     fig, axs = plt.subplots(3, 1, figsize=(10, 8.5), sharex=True)
     for i, eje in enumerate("xy"):
         ax = axs[i]
-        ax.plot(t, log["com"][:, i], color=gr.COLORES["com"], label=f"CoM {eje} robot + caja")
-        ax.plot(t, log["com_robot"][:, i], ":", color="tab:purple", label=f"CoM {eje} solo robot")
+        ax.plot(t, log["com"][:, i], color=gr.COLORES["com"], label=f"CoM {eje} robot + box")
+        ax.plot(t, log["com_robot"][:, i], ":", color="tab:purple", label=f"CoM {eje} robot only")
         ax.plot(
             t,
             log["cop"][:, i],
             color=gr.COLORES["cop"],
             lw=0.5,
             alpha=0.4,
-            label=f"CoP {eje} crudo",
+            label=f"CoP {eje} raw",
         )
         ax.plot(
             t,
             gr.filtrar(log["cop"][:, i]),
             color=gr.COLORES["cop"],
-            label=f"CoP {eje} medido (filtrado)",
+            label=f"CoP {eje} measured (filtered)",
         )
-        ax.plot(t, log["com_des"][:, i], "--", color=gr.COLORES["com_des"], label="CoM deseado")
+        ax.plot(t, log["com_des"][:, i], "--", color=gr.COLORES["com_des"], label="desired CoM")
         ax.set_ylabel(f"{eje} [m]")
         ax.legend(loc="upper right", ncol=2, fontsize=8)
-    axs[0].set_title("Balance con carga: el CoM de robot + caja se mantiene sobre los pies", pad=16)
-    axs[2].plot(t, 100 * log["margen_CoM"], color=gr.COLORES["com"], label="margen CoM")
+    axs[0].set_title("Balance with load: the CoM of robot + box stays over the feet", pad=16)
+    axs[2].plot(t, 100 * log["margen_CoM"], color=gr.COLORES["com"], label="CoM margin")
     axs[2].plot(
         t,
         100 * log["margen_CoP"],
         color=gr.COLORES["cop"],
         lw=0.5,
         alpha=0.4,
-        label="margen CoP crudo",
+        label="raw CoP margin",
     )
     axs[2].plot(
         t,
         100 * gr.filtrar(log["margen_CoP"]),
         color=gr.COLORES["cop"],
-        label="margen CoP (filtrado)",
+        label="CoP margin (filtered)",
     )
     axs[2].axhline(0, color="k", ls="--", lw=1)
-    axs[2].set_ylabel("margen [cm]")
+    axs[2].set_ylabel("margin [cm]")
     axs[2].legend(loc="upper right")
-    axs[2].set_xlabel("tiempo [s]")
+    axs[2].set_xlabel("time [s]")
     for i, ax in enumerate(axs):
         gr.sombrear_fases(ax, t, fz, etiquetas=(i == 0))
     pie(fig)
@@ -1076,17 +1077,17 @@ def graficas(log, fases, vistas, capturas, robot, n_min, args, mostrar):
     for n in TAREAS:
         axs[0].plot(t, log["w_" + n], label=f"$w$ {n}")
     axs[0].set_yscale("symlog", linthresh=1e-6)
-    axs[0].set_ylabel(r"holgura $\|w_i^*\|$")
+    axs[0].set_ylabel(r"slack $\|w_i^*\|$")
     axs[0].legend(loc="upper right", ncol=3, fontsize=8)
-    axs[0].set_title("Tareas del HQP: holguras y error de las palmas", pad=16)
-    axs[1].plot(t, 100 * log["err_palmas_ref"], label="modelo de referencia (HQP)")
-    axs[1].plot(t, 100 * log["err_palmas_real"], label="robot real (PyBullet)")
-    axs[1].set_ylabel("error palmas [cm]")
+    axs[0].set_title("HQP tasks: slacks and palm error", pad=16)
+    axs[1].plot(t, 100 * log["err_palmas_ref"], label="reference model (HQP)")
+    axs[1].plot(t, 100 * log["err_palmas_real"], label="real robot (PyBullet)")
+    axs[1].set_ylabel("palm error [cm]")
     axs[1].legend(loc="upper right")
-    axs[2].plot(t, log["pelvis_z"], color="tab:brown", label="altura de la pelvis")
+    axs[2].plot(t, log["pelvis_z"], color="tab:brown", label="pelvis height")
     axs[2].set_ylabel("[m]")
     axs[2].legend(loc="upper right")
-    axs[2].set_xlabel("tiempo [s]")
+    axs[2].set_xlabel("time [s]")
     for i, ax in enumerate(axs):
         gr.sombrear_fases(ax, t, fz, etiquetas=(i == 0))
     pie(fig)
@@ -1095,26 +1096,26 @@ def graficas(log, fases, vistas, capturas, robot, n_min, args, mostrar):
 
     # 4. Torques ----------------------------------------------------------------------
     fig, axs = plt.subplots(2, 1, figsize=(10, 7), sharex=True)
-    for ax, grupo, titulo in ((axs[0], BRAZO, "Brazos"), (axs[1], PIERNA, "Piernas y cintura")):
+    for ax, grupo, titulo in ((axs[0], BRAZO, "Arms"), (axs[1], PIERNA, "Legs and waist")):
         for n in grupo:
             i = robot.motor_names.index(n)
             ax.plot(
                 t,
                 100 * np.abs(log["tau"][:, i]) / robot.tau_max[i],
-                label=f"{n.replace('_joint', '')} (máx {robot.tau_max[i]:.0f} Nm)",
+                label=f"{n.replace('_joint', '')} (max {robot.tau_max[i]:.0f} Nm)",
             )
         ax.axhline(100, color="r", ls="--", lw=1)
-        ax.set_ylabel("|torque| / máximo [%]")
+        ax.set_ylabel("|torque| / maximum [%]")
         ax.legend(loc="upper right", ncol=2, fontsize=8)
-        ax.set_title(titulo + " · log 100 Hz sin filtro; auditoría 500 Hz en diagnóstico común")
-    axs[1].set_xlabel("tiempo [s]")
+        ax.set_title(titulo + " · 100 Hz log, unfiltered; 500 Hz data in the common diagnostics")
+    axs[1].set_xlabel("time [s]")
     for i, ax in enumerate(axs):
         gr.sombrear_fases(ax, t, fz, etiquetas=(i == 0))
     pie(fig)
     fig.tight_layout(rect=[0, 0.03, 1, 1])
     rutas.append(gr.guardar(fig, CARPETA_RES, f"fase3_4_torques{suf}.png"))
 
-    # 5. Capturas -----------------------------------------------------------------------
+    # 5. Snapshots ----------------------------------------------------------------------
     if capturas:
         cols = 5
         filas = int(np.ceil(len(capturas) / cols))
@@ -1124,7 +1125,7 @@ def graficas(log, fases, vistas, capturas, robot, n_min, args, mostrar):
         for ax, (titulo, img) in zip(np.ravel(axs), capturas):
             ax.imshow(img)
             ax.set_title(titulo, fontsize=9)
-        fig.suptitle("Fase 3: tomar la caja y llevarla a la otra mesa (fin de cada fase)")
+        fig.suptitle("Phase 3: pick up the box and move it to the other table (end of each phase)")
         fig.tight_layout()
         rutas.append(gr.guardar(fig, CARPETA_RES, f"fase3_5_capturas{suf}.png"))
     return rutas

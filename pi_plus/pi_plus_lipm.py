@@ -1,17 +1,17 @@
-"""Patrón de marcha con el péndulo invertido lineal (LIPM) y el ZMP.
+"""Walking pattern with the linear inverted pendulum (LIPM) and the ZMP.
 
     com_ddot = omega^2 (com - zmp),    omega = sqrt(g / z_c)
 
-    1) las pisadas definen el ZMP de referencia
-    2) del ZMP se obtiene la trayectoria del CoM
-    3) el control de cuerpo completo sigue el CoM y los pies
+    1) the footsteps define the reference ZMP
+    2) the ZMP gives the CoM trajectory
+    3) the whole-body control tracks the CoM and the feet
 
-Para que la solución no diverja se usa el DCM, xi = com + com_dot / omega, que se
-calcula hacia atrás en el tiempo:
+To keep the solution from diverging the DCM is used, xi = com + com_dot / omega, computed
+backwards in time:
 
     xi[k] = zmp[k] + (xi[k+1] - zmp[k]) exp(-omega dt)
 
-Referencia: Kajita et al., "Introduction to Humanoid Robotics".
+Reference: Kajita et al., "Introduction to Humanoid Robotics".
 """
 
 from __future__ import annotations
@@ -29,13 +29,13 @@ def _smoothstep(u: float) -> float:
 
 
 # ---------------------------------------------------------------------------
-# 1) Planificador de pasos -> trayectorias de pies + ZMP de referencia
+# 1) Step planner -> foot trajectories + reference ZMP
 # ---------------------------------------------------------------------------
 class WalkPlan:
-    """Pisadas y ZMP de referencia muestreados en el tiempo.
+    """Footsteps and reference ZMP sampled over time.
 
-    PL[k], PR[k] : posición deseada del pie izquierdo y derecho
-    Z[k]         : ZMP de referencia (x, y)
+    PL[k], PR[k] : desired position of the left and right foot
+    Z[k]         : reference ZMP (x, y)
     """
 
     def __init__(self, pL0, pR0, base0, T: float = 1.5, step_len: float = 0.08,
@@ -47,7 +47,7 @@ class WalkPlan:
         self.L = step_len
         self.h = step_height
         self.sf = swing_frac
-        self.v = step_len / T            # velocidad nominal de avance
+        self.v = step_len / T            # nominal forward speed
 
     def build(self, dt: float, t_end: float):
         N = int(round(t_end / dt)) + 1
@@ -56,8 +56,8 @@ class WalkPlan:
         B = np.zeros((N, 3))
         Z = np.zeros((N, 2))
 
-        fh = {"L": self.pL0.copy(), "R": self.pR0.copy()}       # foothold actual
-        frm = {"L": self.pL0.copy(), "R": self.pR0.copy()}      # inicio del vuelo
+        fh = {"L": self.pL0.copy(), "R": self.pR0.copy()}       # current foothold
+        frm = {"L": self.pL0.copy(), "R": self.pR0.copy()}      # start of the swing
         sw = {"L": False, "R": False}
 
         for k in range(N):
@@ -65,7 +65,7 @@ class WalkPlan:
             for leg, P in (("L", PL), ("R", PR)):
                 off = 0.0 if leg == "L" else 0.5
                 ph = ((t / self.T) + off) % 1.0
-                if ph < self.sf:                                # vuelo
+                if ph < self.sf:                                # swing
                     if not sw[leg]:
                         sw[leg] = True
                         frm[leg] = fh[leg].copy()
@@ -73,16 +73,16 @@ class WalkPlan:
                     u = ph / self.sf
                     horiz = frm[leg] + (fh[leg] - frm[leg]) * _smoothstep(u)
                     P[k] = horiz + np.array([0.0, 0.0, self.h * math.sin(math.pi * u)])
-                else:                                            # soporte
+                else:                                            # support
                     sw[leg] = False
                     P[k] = fh[leg].copy()
 
             # --- ZMP ---
-            if sw["L"] and not sw["R"]:          # soporte sobre la derecha
+            if sw["L"] and not sw["R"]:          # support on the right foot
                 Z[k] = fh["R"][:2]
-            elif sw["R"] and not sw["L"]:        # soporte sobre la izquierda
+            elif sw["R"] and not sw["L"]:        # support on the left foot
                 Z[k] = fh["L"][:2]
-            else:                                # doble soporte: transferencia
+            else:                                # double support: transfer
                 phL = (t / self.T) % 1.0
                 if phL < 0.5:
                     u = (phL - self.sf) / (0.5 - self.sf)
@@ -99,14 +99,14 @@ class WalkPlan:
 
 
 # ---------------------------------------------------------------------------
-# 2) LIPM: generar el CoM a partir del ZMP  (con DCM estable)
+# 2) LIPM: generate the CoM from the ZMP  (with a stable DCM)
 # ---------------------------------------------------------------------------
 def omega_from(z_c: float, g: float = GRAVITY) -> float:
     return math.sqrt(g / z_c)
 
 
 def dcm_from_zmp(zmp, dt: float, omega: float):
-    """DCM de referencia para un ZMP dado, calculado hacia atrás para que no diverja."""
+    """Reference DCM for a given ZMP, computed backwards so that it does not diverge."""
     N = len(zmp)
     e = math.exp(-omega * dt)
     xi = np.zeros((N, 2))
@@ -117,9 +117,9 @@ def dcm_from_zmp(zmp, dt: float, omega: float):
 
 
 def reference_com(zmp, dt: float, z_c: float, com0, g: float = GRAVITY):
-    """CoM de referencia a partir del ZMP. Devuelve (com, com_dot, omega).
+    """Reference CoM from the ZMP. Returns (com, com_dot, omega).
 
-    Primero se obtiene el DCM hacia atrás y luego el CoM con la solución exacta del LIPM.
+    First the DCM is computed backwards and then the CoM with the exact LIPM solution.
     """
     omega = omega_from(z_c, g)
     com0 = np.asarray(com0, float)
@@ -140,7 +140,7 @@ def reference_com(zmp, dt: float, z_c: float, com0, g: float = GRAVITY):
 
 
 def implied_zmp(com, dt: float, z_c: float, g: float = GRAVITY):
-    """ZMP que corresponde a un CoM medido: p = com - com_ddot / omega^2."""
+    """ZMP of a measured CoM: p = com - com_ddot / omega^2."""
     omega2 = (g / z_c)
     if len(com) < 3:
         return np.zeros_like(com)
@@ -152,22 +152,22 @@ def implied_zmp(com, dt: float, z_c: float, g: float = GRAVITY):
 
 
 # ---------------------------------------------------------------------------
-# 3) Geometria del poligono de apoyo (para "no caerse": ZMP dentro o fuera)
+# 3) Geometry of the support polygon (ZMP inside or outside)
 # ---------------------------------------------------------------------------
-# Huella del pie en el marco del link del tobillo (medida con getAABB, pie plano)
-FOOT_LO = np.array([-0.115, -0.039])   # esquina (talon, -y)
-FOOT_HI = np.array([0.063, 0.039])     # esquina (punta, +y)
+# Footprint in the ankle link frame (measured with getAABB, flat foot)
+FOOT_LO = np.array([-0.115, -0.039])   # corner (heel, -y)
+FOOT_HI = np.array([0.063, 0.039])     # corner (toe, +y)
 
 
 def foot_rect(center_xy, lo=FOOT_LO, hi=FOOT_HI) -> np.ndarray:
-    """4 esquinas (4x2) de la huella del pie centrada en center_xy=(x,y)."""
+    """4 corners (4x2) of the footprint centered at center_xy=(x,y)."""
     c = np.asarray(center_xy, float)
     a, b = c + lo, c + hi
     return np.array([[a[0], a[1]], [b[0], a[1]], [b[0], b[1]], [a[0], b[1]]])
 
 
 def convex_hull(points) -> np.ndarray:
-    """Envolvente convexa (Andrew). points: (N,2) -> (M,2) en sentido CCW."""
+    """Convex hull (Andrew). points: (N,2) -> (M,2) in CCW order."""
     pts = sorted({(float(x), float(y)) for x, y in np.asarray(points, float)})
     if len(pts) <= 2:
         return np.array(pts)
@@ -189,7 +189,7 @@ def convex_hull(points) -> np.ndarray:
 
 
 def point_in_convex(p, hull, tol: float = 1e-9) -> bool:
-    """True si p=(x,y) esta dentro de la envolvente convexa (CCW)."""
+    """True if p=(x,y) is inside the convex hull (CCW)."""
     p = np.asarray(p, float)
     n = len(hull)
     if n < 3:
@@ -202,6 +202,6 @@ def point_in_convex(p, hull, tol: float = 1e-9) -> bool:
 
 
 def support_polygon(rects) -> np.ndarray:
-    """Envolvente convexa de las huellas de los pies en contacto."""
+    """Convex hull of the footprints of the feet in contact."""
     pts = np.vstack([np.asarray(r, float) for r in rects]) if len(rects) else np.zeros((0, 2))
     return convex_hull(pts) if len(pts) else np.zeros((0, 2))

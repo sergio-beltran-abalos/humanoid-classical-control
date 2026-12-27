@@ -1,22 +1,22 @@
 """
-Planificación de pisadas por optimización (fase 6), para esquivar un obstáculo.
+Footstep planning by optimization (phase 6), to avoid an obstacle.
 
-Idea de Deits & Tedrake (2014) "Footstep planning on uneven terrain with mixed-integer
-convex optimization", pero con un NLP continuo (CasADi + IPOPT) porque hay un solo
-obstáculo y el lado por el que se esquiva se decide con la estimación inicial.
+Idea from Deits & Tedrake (2014) "Footstep planning on uneven terrain with mixed-integer
+convex optimization", but with a continuous NLP (CasADi + IPOPT): there is a single obstacle
+and the initial guess decides the side.
 
-Variables: posiciones xy de cada pisada  P_1 ... P_n  (pies alternados, orientación fija).
-Restricciones (por cada paso k, pie libre f y pie de apoyo s):
-  - alcance cinemático respecto del pie de apoyo:  dx in [dx_min, dx_max],
-    ancho |dy| in [ancho_min, ancho_max]  (el pie izq. siempre a la izquierda);
-  - largo del recorrido del pie libre:  |P_f+ - P_f-| <= recorrido_max  y su parte
-    lateral |dy| <= dy_max (los pasos laterales largos son los que desestabilizan);
-  - obstáculo: talón, centro y punta del pie (en la pisada y a mitad del recorrido) a
-    distancia >= r_seguro del centro del cono  ->  |p - c|^2 >= r_seguro^2
-    (restricción no convexa); r_seguro = radio del cono + medio ancho del pie + margen;
-  - las dos últimas pisadas son la postura final pedida (pies paralelos frente a la pelota).
-Costo:  sum |P_f+ - P_f-|^2 + w_lat * sum (dy - ancho_nom)^2   (pasos cortos y cómodos).
-Se busca el menor número de pasos factible (barrido creciente de n).
+Variables: xy position of each footstep  P_1 ... P_n  (alternating feet, fixed orientation).
+Constraints (for each step k, swing foot f and stance foot s):
+  - kinematic reach from the stance foot:  dx in [dx_min, dx_max],
+    width |dy| in [ancho_min, ancho_max]  (the left foot always on the left);
+  - path length of the swing foot:  |P_f+ - P_f-| <= recorrido_max  and its lateral part
+    |dy| <= dy_max (long lateral steps are the ones that destabilize);
+  - obstacle: heel, center and toe (at the footstep and at half of the path) at a
+    distance >= r_seguro from the cone center  ->  |p - c|^2 >= r_seguro^2
+    (non-convex constraint); r_seguro = cone radius + half foot width + margin;
+  - the last two footsteps are the requested final posture (parallel feet at the ball).
+Cost:  sum |P_f+ - P_f-|^2 + w_lat * sum (dy - ancho_nom)^2   (short and comfortable steps).
+The smallest feasible number of steps is used (increasing sweep of n).
 """
 import time
 
@@ -31,17 +31,17 @@ def optimizar_pisadas(pies0, final, obstaculos, n_pasos, primero="L", dx_lim=(-0
                       ancho_lim=(0.13, 0.20), recorrido_max=0.14, dy_max=None, ancho_nom=0.145,
                       w_lat=0.5, lado=1.0, verbose=False):
     """
-    pies0, final : {"L": xy, "R": xy} posiciones de la planta (marco del tobillo).
-    obstaculos   : [(cx, cy, r_seguro), ...] distancia mínima de talón, centro y punta.
-    lado         : +1 esquiva por la izquierda, -1 por la derecha (solo estimación inicial).
-    Devuelve dict(ok, pasos=[(pie, xy)], P (n x 2), t_sol, costo).
+    pies0, final : {"L": xy, "R": xy} sole positions (ankle frame).
+    obstaculos   : [(cx, cy, r_seguro), ...] minimum distance of heel, center and toe.
+    lado         : +1 goes around on the left, -1 on the right (initial guess only).
+    Returns dict(ok, pasos=[(foot, xy)], P (n x 2), t_sol, costo).
     """
     opti = ca.Opti()
     P = opti.variable(n_pasos, 2)
     pos = {f: ca.DM(np.asarray(pies0[f], float)[:2]).T for f in "LR"}
     pies = []
     costo = 0
-    # puntos del pie (respecto del tobillo) que deben quedar lejos: talón, centro y punta
+    # foot points (relative to the ankle) that must stay away: heel, center and toe
     puntos_pie = [np.array([x, 0.0]) for x in (FOOT_X[0] + 0.03, OFF_X, FOOT_X[1] - 0.03)]
     for k in range(n_pasos):
         f = primero if k % 2 == 0 else ("R" if primero == "L" else "L")
@@ -53,22 +53,22 @@ def optimizar_pisadas(pies0, final, obstaculos, n_pasos, primero="L", dx_lim=(-0
         opti.subject_to(opti.bounded(ancho_lim[0], sgn * d[1], ancho_lim[1]))
         recorrido = pk - pos[f]
         opti.subject_to(ca.sumsqr(recorrido) <= recorrido_max ** 2)
-        if dy_max is not None:                         # desplazamiento lateral por paso
+        if dy_max is not None:                         # lateral displacement per step
             opti.subject_to(opti.bounded(-dy_max, recorrido[1], dy_max))
         for (cx, cy, rs) in obstaculos:
             c = ca.DM([[cx, cy]])
-            for a in (0.0, 0.5):                       # pisada y mitad del recorrido
+            for a in (0.0, 0.5):                       # footstep and midpoint of the path
                 for off in puntos_pie:
                     punto = pk - a * recorrido + off.reshape(1, 2)
                     opti.subject_to(ca.sumsqr(punto - c) >= rs ** 2)
         costo += ca.sumsqr(recorrido) + w_lat * (sgn * d[1] - ancho_nom) ** 2
         pos[f] = pk
         pies.append(f)
-    # Postura final: los dos últimos pasos dejan cada pie en su lugar final
+    # Final posture: the last two steps leave each foot at its final place
     for f in "LR":
         opti.subject_to(pos[f] == ca.DM(np.asarray(final[f], float)[:2]).T)
     opti.minimize(costo)
-    # Estimación inicial: interpolación recta desviada hacia 'lado' alrededor del obstáculo
+    # Initial guess: straight interpolation bent towards 'lado' around the obstacle
     P0 = np.zeros((n_pasos, 2))
     for k, f in enumerate(pies):
         s = (k + 1) / n_pasos
@@ -94,7 +94,7 @@ def optimizar_pisadas(pies0, final, obstaculos, n_pasos, primero="L", dx_lim=(-0
 
 
 def minimo_pasos(pies0, final, obstaculos, n_min=4, n_max=30, **kw):
-    """Barrido creciente de n: devuelve la primera solución factible y el historial."""
+    """Increasing sweep of n: returns the first feasible solution and the history."""
     historial = []
     for n in range(n_min, n_max + 1):
         for primero in ("L", "R"):
@@ -106,5 +106,5 @@ def minimo_pasos(pies0, final, obstaculos, n_min=4, n_max=30, **kw):
 
 
 def pasos_para_plan(res, pies0):
-    """Convierte las pisadas absolutas en la lista (pie, (dx, dy)) de PlanMarcha."""
+    """Convert absolute footsteps into the list (foot, (dx, dy)) of PlanMarcha."""
     return [(f, (xy[0] - pies0[f][0], xy[1] - pies0[f][1])) for f, xy in res["pasos"]]

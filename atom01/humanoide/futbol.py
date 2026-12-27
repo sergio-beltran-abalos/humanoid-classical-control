@@ -1,19 +1,19 @@
 """
-Ejecución de la patada optimizada en PyBullet (fase 6), con control por torque.
+Execution of the optimized kick in PyBullet (phase 6), with torque control.
 
-La patada se optimiza una sola vez en un marco "canónico" (pie de apoyo izquierdo en una
-pose fija). En la simulación el pie de apoyo queda donde terminó la caminata, así que el
-estado medido se lleva al marco canónico con la transformación rígida
+The kick is optimized only once in a "canonical" frame (left stance foot at a fixed pose).
+In the simulation the stance foot is wherever the walk ended, so the measured state is
+moved to the canonical frame with the rigid transformation
 
-      T = T_pie_medido * T_pie_canonico^-1        (solo posición y giro en z, yaw)
+      T = T_measured_foot * T_canonical_foot^-1        (only position and yaw)
 
-y la trayectoria se sigue con  u = u_ref - K_k (x - x_ref)  (x en coordenadas tangentes).
+and the trajectory is tracked with  u = u_ref - K_k (x - x_ref)  (x in tangent coordinates).
 
-Controladores comparados:
-  - "tvlqr"   K_k de la recursión de Riccati sobre la referencia de la transcripción
-              (o de iLQR), discretizada con el periodo del control (clase 08-6).
-  - "ilqr"    las ganancias K_k que entrega el propio iLQR (paso dt de la optimización).
-  - "abierto" solo los torques de la referencia (lazo abierto) -> se cae.
+Controllers compared:
+  - "tvlqr"   K_k from the Riccati recursion on the reference (transcription or iLQR),
+              discretized with the control period (class 08-6).
+  - "ilqr"    the gains K_k returned by iLQR itself (step dt of the optimization).
+  - "abierto" only the reference torques (open loop) -> it falls.
 """
 import numpy as np
 
@@ -30,10 +30,10 @@ def _yaw(R):
 
 
 class MarcoApoyo:
-    """Transformación mundo <-> marco canónico definida por el pie de apoyo."""
+    """World <-> canonical frame transformation defined by the stance foot."""
 
     def __init__(self, p_can, R_can, p_med, R_med):
-        self.R = _rot_z(_yaw(R_med) - _yaw(R_can))         # canónico -> mundo
+        self.R = _rot_z(_yaw(R_med) - _yaw(R_can))         # canonical -> world
         self.p_can = np.asarray(p_can, float).ravel()
         self.p_med = np.asarray(p_med, float).ravel()
 
@@ -62,9 +62,9 @@ def _R_de_quat(q):
 
 class EjecutorPatada:
     """
-    Sigue una trayectoria (res de optimizar_patada o de ilqr) en PyBullet con torques.
+    Track a trajectory (res from optimizar_patada or ilqr) in PyBullet with torques.
 
-    pesos (Q y R del TV-LQR): posición base, orientación base, articulaciones, velocidades.
+    pesos (Q and R of the TV-LQR): base position, base orientation, joints, velocities.
     """
 
     def __init__(self, mod, res, q0, n_sub=5, sim_dt=0.002, pesos=None):
@@ -86,7 +86,7 @@ class EjecutorPatada:
         self.Qx = self.dtc * np.diag(np.r_[wq, wv])
         self.Ru = self.dtc * np.diag(w["wr"] / mod.tau_max ** 2)
         self.AB, _ = funcion_AB(mod, self.dtc)
-        # LQR estático para sostenerse quieto en q0 (antes y después de la patada)
+        # Static LQR to hold still at q0 (before and after the kick)
         self.lam0, self.tau0 = torques_estaticos(mod, q0)
         A0, B0 = self.AB(q0, np.zeros(nv), self.tau0, q0, np.zeros(nv))
         A0, B0 = np.array(A0), np.array(B0)
@@ -103,12 +103,12 @@ class EjecutorPatada:
         self.K_tv = tvlqr(self.AB, self.Qr, self.Vr, self.Ur, self.Qx, self.Ru)
         return self.K_tv
 
-    # ------------------------------------------------------------------ medición
+    # ------------------------------------------------------------------ measurement
     def fijar_marco(self, p_can, R_can, p_med, R_med):
         self.marco = MarcoApoyo(p_can, R_can, p_med, R_med)
 
     def medir(self, st):
-        """Estado (q, v) del modelo reducido, en el marco canónico."""
+        """State (q, v) of the reduced model, in the canonical frame."""
         m = self.marco
         xb = m.a_canonico(st["xb"])
         Rb = m.rot_a_canonico(_R_de_quat(st["quat_b"]))
@@ -118,7 +118,7 @@ class EjecutorPatada:
         return q, v
 
     def error(self, q, v, k):
-        """Error de estado en coordenadas tangentes respecto de la referencia en k."""
+        """State error in tangent coordinates with respect to the reference at k."""
         if k is None:
             q_ref, v_ref = self.q0, np.zeros(self.mod.nv)
         else:
@@ -129,8 +129,8 @@ class EjecutorPatada:
 
     def torque(self, q, v, k, modo="tvlqr"):
         """
-        Torque de control.  k = None -> sostenerse en q0 (LQR estático);
-        k >= N -> sostenerse al final (LQR estático en la postura final).
+        Control torque.  k = None -> hold at q0 (static LQR);
+        k >= N -> hold at the end (static LQR at the final posture).
         """
         if k is None or k >= self.N:
             dx = self.error(q, v, None if k is None else self.N)

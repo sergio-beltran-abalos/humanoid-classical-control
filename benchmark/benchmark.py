@@ -1,27 +1,27 @@
 """
-Benchmark de robustez: repite las simulaciones con condiciones al azar y cuenta caídas.
+Robustness benchmark: repeat the simulations with random conditions and count the falls.
 
-Una sola corrida que "sale bien" no dice qué tan confiable es un controlador. Aquí se fijan
-primero las condiciones (con semilla) y luego se corre cada controlador con esas mismas
-condiciones, así la comparación entre controladores es pareada.
+A single run that works does not say how reliable a controller is. The conditions are fixed
+first (with a seed) and then every controller runs with those same conditions, so the
+comparison between controllers is paired.
 
-Ensayos:
-  empujones     Atom01 de pie (06_empujones_dcm.py). Dirección 0-360°, impulso 7-15 N s,
-                instante 3.0-3.5 s, fricción 0.6-1.0. Tres controladores.
-  atom_marcha   Atom01, 05_caminata_lip_mpc.py. Giro inicial ±2°, fricción 0.6-1.0.
-  h1_marcha     H1-2, 05_caminata_lip_mpc.py. Mismas condiciones.
+Tests:
+  empujones     Atom01 standing (06_empujones_dcm.py). Direction 0-360°, impulse 7-15 N s,
+                time 3.0-3.5 s, friction 0.6-1.0. Three controllers.
+  atom_marcha   Atom01, 05_caminata_lip_mpc.py. Initial yaw ±2°, friction 0.6-1.0.
+  h1_marcha     H1-2, 05_caminata_lip_mpc.py. Same conditions.
 
-Éxito = termina toda la secuencia sin que el script detecte una caída ni aborte. No mide la
-calidad de la marcha ni los demás criterios de validación de cada script.
+Success = the whole sequence ends and the script does not detect a fall or abort. It does not
+measure the quality of the walk or the other validation criteria of each script.
 
-Los scripts no se modifican: se cargan como módulos y solo se cambian la fricción del piso y el
-giro inicial. Se omiten gráficas y capturas. Cada resultado se guarda al terminar; si se corta,
-al volver a correrlo continúa donde quedó.
+The scripts are not modified: they are loaded as modules and only the ground friction and the
+initial yaw change. Plots and snapshots are skipped. Each result is saved as soon as it ends; if
+the run is interrupted, running it again continues where it stopped.
 
-Uso (entorno conda "pibot"):
-  python benchmark/benchmark.py                          # todo
-  python benchmark/benchmark.py --ensayo empujones       # solo uno
-  python benchmark/benchmark.py --n 2 --salida prueba    # prueba corta
+Usage (conda environment "pibot"):
+  python benchmark/benchmark.py                          # everything
+  python benchmark/benchmark.py --ensayo empujones       # only one test
+  python benchmark/benchmark.py --n 2 --salida prueba    # short run
 """
 import argparse
 import contextlib
@@ -47,11 +47,11 @@ SEMILLA = 0
 
 
 class Terminado(BaseException):
-    """Corta main() cuando ya se conoce el resultado (antes de las gráficas)."""
+    """Stops main() once the result is known (before the plots)."""
 
 
 def condiciones(ensayo, n):
-    """Condiciones fijadas antes de simular. Las dos marchas comparten las mismas."""
+    """Conditions fixed before simulating. Both walking tests share the same ones."""
     if ensayo == "empujones":
         rng = np.random.default_rng([SEMILLA, 1])
         base = [dict(angulo=float(rng.uniform(0, 360)), impulso=float(rng.uniform(7, 15)),
@@ -64,7 +64,7 @@ def condiciones(ensayo, n):
 
 
 def cargar(ensayo, friccion, giro):
-    """Carga el script y le aplica la fricción del piso y el giro inicial (grados)."""
+    """Load the script and apply the ground friction and the initial yaw (degrees)."""
     import pinocchio as pin
     import pybullet as p
     carpeta, nombre = SCRIPTS[ensayo]
@@ -82,8 +82,8 @@ def cargar(ensayo, friccion, giro):
         q_giro = p.getQuaternionFromEuler([0, 0, np.deg2rad(giro)])
 
         def set_initial(xb, quat_b, qa):
-            # producto en doble precisión: p.multiplyTransforms redondea (~1e-8) y la marcha del
-            # H1-2 es tan sensible que eso basta para cambiar el desenlace
+            # product in double precision: p.multiplyTransforms rounds (~1e-8) and the H1-2 walk is so
+            # sensitive that this alone changes the outcome
             quat = (pin.Quaternion(np.asarray(q_giro)) * pin.Quaternion(np.asarray(quat_b, float))
                     ).coeffs()
             return poner(xb, quat, qa)
@@ -126,7 +126,7 @@ def correr(tarea):
                 except Terminado:
                     pass
             os.chdir(AQUI)
-    except Exception as e:             # el script aborta: cuenta como fallo y se anota
+    except Exception as e:             # the script aborts: it counts as a failure and is recorded
         os.chdir(AQUI)
         salida.update(exito=False, error=f"{type(e).__name__}: {e}"[:200])
     salida["segundos"] = round(time.perf_counter() - t0, 1)
@@ -143,13 +143,13 @@ def leer(archivo):
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--ensayo", nargs="+", choices=list(SCRIPTS), default=list(SCRIPTS))
-    ap.add_argument("--n", type=int, default=None, help="condiciones por ensayo")
+    ap.add_argument("--n", type=int, default=None, help="conditions per test")
     ap.add_argument("--procesos", type=int, default=4)
-    ap.add_argument("--salida", default="resultados", help="carpeta dentro de benchmark/")
+    ap.add_argument("--salida", default="resultados", help="folder inside benchmark/")
     args = ap.parse_args()
     carpeta = os.path.join(AQUI, args.salida)
     os.makedirs(carpeta, exist_ok=True)
-    # un hilo por proceso: el resultado no depende de cuántos núcleos haya libres
+    # one thread per process: the result does not depend on how many cores are free
     for v in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS"):
         os.environ[v] = "1"
     os.environ["MPLBACKEND"] = "Agg"
@@ -160,7 +160,7 @@ def main():
         tareas = [(ensayo, c) for c in condiciones(ensayo, args.n or N_DEFECTO[ensayo])
                   if (c["i"], c.get("modo")) not in hechas]
         t0 = time.perf_counter()
-        print(f"{ensayo}: {len(tareas)} pendientes, {len(hechas)} ya hechas", flush=True)
+        print(f"{ensayo}: {len(tareas)} pending, {len(hechas)} already done", flush=True)
         if not tareas:
             continue
         with mp.get_context("spawn").Pool(args.procesos, maxtasksperchild=1) as pool, \
@@ -168,7 +168,7 @@ def main():
             for r in pool.imap_unordered(correr, tareas, chunksize=1):
                 f.write(json.dumps(r, ensure_ascii=False) + "\n")
                 f.flush()
-        print(f"{ensayo}: listo en {(time.perf_counter() - t0) / 60:.1f} min", flush=True)
+        print(f"{ensayo}: finished in {(time.perf_counter() - t0) / 60:.1f} min", flush=True)
 
 
 if __name__ == "__main__":

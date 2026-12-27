@@ -1,22 +1,22 @@
-"""Control de cuerpo completo jerárquico, con proyección al espacio nulo.
+"""Hierarchical whole-body control with null space projection.
 
-Resuelve las tareas por niveles, de modo que una de menor prioridad no afecta a las
-de arriba. Niveles (el orden se cambia con `order`):
-    pies > CoM (x, y) > torso (z, orientación) > postura de brazos y cabeza
+The tasks are solved by levels, so a lower priority one does not affect those above.
+Levels (the order can be changed with `order`):
+    feet > CoM (x, y) > torso (z, orientation) > arm and head posture
 
-Para cada nivel i (Siciliano y Slotine, 1991):
+For each level i (Siciliano and Slotine, 1991):
 
     Jp  = J_i N_{i-1}
     z   = Jp^+ (k_i e_i - J_i v_{i-1})
     v_i = v_{i-1} + N_{i-1} z
-    N_i = N_{i-1} (I - Jp^+ Jp)          con Jp^+ = pseudoinversa amortiguada
+    N_i = N_{i-1} (I - Jp^+ Jp)          with Jp^+ = damped pseudoinverse
 
-El orden importa: con pies > torso > CoM el centro de masa queda 59 mm atrás, y con
-pies > CoM > torso, 11 mm. Un nivel ocupa todas las direcciones de su jacobiano,
-aunque no las necesite.
+The order matters: with feet > torso > CoM the center of mass stays 59 mm behind, and with
+feet > CoM > torso, 11 mm. A level takes all the directions of its Jacobian, even if it
+does not need them.
 
-Si un nivel pide más velocidad de la permitida se recorta solo su aporte (alpha en
-[0, 1]). Así no se dañan los niveles superiores.
+If a level asks for more velocity than allowed, only its own contribution is clipped (alpha
+in [0, 1]). The higher levels are not damaged.
 """
 
 from __future__ import annotations
@@ -25,22 +25,22 @@ import numpy as np
 
 import pi_plus_pin as ppin
 
-# Orden por defecto: primero el contacto (pies), luego el balance (CoM), luego el
-# torso y por ultimo la postura de brazos/cabeza.  Los pies son el contacto con
-# el suelo: son lo unico que no deberia incumplirse nunca.
+# Default order: contact first (feet), then balance (CoM), then the torso and
+# last the arm/head posture.  The feet are the contact with the ground: the only
+# thing that should never be violated.
 ORDEN_DEFECTO = ("pies", "com", "base", "postura")
 
 
 # ---------------------------------------------------------------------------
-# Pseudoinversa amortiguada
+# Damped pseudoinverse
 # ---------------------------------------------------------------------------
 # ---------------------------------------------------------------------------
-# WBC jerarquico
+# Hierarchical WBC
 # ---------------------------------------------------------------------------
 class HierarchicalQP:
-    """Control de cuerpo completo por niveles, con proyección al espacio nulo.
+    """Whole-body control by levels, with null space projection.
 
-    Tiene la misma interfaz de solve que WholeBodyController.
+    It has the same solve interface as WholeBodyController.
     """
 
     def __init__(self, model, data, dt: float = 1.0 / 240.0,
@@ -52,8 +52,8 @@ class HierarchicalQP:
                  dq_max: float = 4.0, v_base_max: float = 2.0,
                  v_base_ang_max: float = 4.0, eps: float = 1e-4,
                  damping: float = 1e-4, order=ORDEN_DEFECTO):
-        # w_feet / w_torso / eps se aceptan solo por compatibilidad con la firma
-        # de WholeBodyController: en una jerarquia estricta no hay pesos.
+        # w_feet / w_torso / eps are accepted only for compatibility with the
+        # WholeBodyController signature: a strict hierarchy has no weights.
         self.model = model
         self.data = data
         self.dt = dt
@@ -71,16 +71,16 @@ class HierarchicalQP:
         self.damping = damping
         self.order = tuple(order)
 
-        # --- Diagnostico (para poder mostrar la jerarquia y el espacio nulo) ---
+        # --- Diagnostics (to show the hierarchy and the null space) ---
         self.steps = 0
-        self.rank = {}           # {nivel: [rangos]} del jacobiano proyectado
-        self.null_dims = []      # grados de libertad libres al final
-        self.leak = []           # ||Jc v - k e|| (fuga de la tarea de prioridad 1)
-        self.leak_pos = []       # idem, solo posicion de los pies (m/s)
-        self.alpha_hist = []     # {nivel: alpha} por paso (1 = cumplido)
-        self.n_top = []          # componentes de v en el tope de la caja
+        self.rank = {}           # {level: [ranks]} of the projected Jacobian
+        self.null_dims = []      # free degrees of freedom at the end
+        self.leak = []           # ||Jc v - k e|| (leak of the priority 1 task)
+        self.leak_pos = []       # same, only foot position (m/s)
+        self.alpha_hist = []     # {level: alpha} per step (1 = achieved)
+        self.n_top = []          # components of v at the edge of the box
 
-    # -- utilidades de tarea -------------------------------------------------
+    # -- task utilities ------------------------------------------------------
     def _feet_task(self, p_feet, R_feet):
         model, data = self.model, self.data
         JL = ppin.frame_jacobian(model, data, self.fL)
@@ -93,26 +93,26 @@ class HierarchicalQP:
         return Jc, e
 
     def _sat(self, v, dv, lo, hi) -> float:
-        """Factor alpha en [0, 1] para que v + alpha dv respete los límites de velocidad."""
+        """Factor alpha in [0, 1] such that v + alpha dv respects the velocity limits."""
         with np.errstate(divide="ignore", invalid="ignore"):
             pos = np.where(dv > 0.0, (hi - v) / dv, np.inf)
             neg = np.where(dv < 0.0, (lo - v) / dv, np.inf)
         return float(np.clip(min(pos.min(), neg.min()), 0.0, 1.0))
 
     def _push(self, J, e, k, v, N, lo, hi):
-        """Resuelve un nivel en el espacio nulo disponible.
+        """Solve one level in the available null space.
 
-        Devuelve (v, N, rango, alpha, ||dv||).
+        Returns (v, N, rank, alpha, ||dv||).
         """
-        Jp = J @ N                                  # tarea vista desde el espacio nulo
-        ep = k * e - J @ v                          # lo que aun falta por cumplir
+        Jp = J @ N                                  # task seen from the null space
+        ep = k * e - J @ v                          # what is still missing
         m = Jp.shape[0]
         A = Jp @ Jp.T + (self.damping ** 2) * np.eye(m)
         dv = N @ (Jp.T @ np.linalg.solve(A, ep))    # N (Jp)^+ ep
-        alpha = self._sat(v, dv, lo, hi)            # recorte solo de este nivel
+        alpha = self._sat(v, dv, lo, hi)            # clipping of this level only
         v = v + alpha * dv
-        # Actualizacion del proyector: quitar del espacio nulo las direcciones
-        # que este nivel ya "posee".  P = (Jp)^+ Jp proyecta sobre sus filas.
+        # Projector update: remove from the null space the directions that this
+        # level already "owns".  P = (Jp)^+ Jp projects on its rows.
         P = Jp.T @ np.linalg.solve(A, Jp)
         N = N @ (np.eye(self.nv) - P)
         rank = int(np.sum(np.linalg.svd(Jp, compute_uv=False) > 1e-6))
@@ -121,24 +121,24 @@ class HierarchicalQP:
     # -- solve ---------------------------------------------------------------
     def solve(self, q, p_feet, R_feet, p_base, R_base, posture=None,
               com=None, base_mask=None) -> np.ndarray:
-        """Devuelve v = [base_linvel(3), base_angvel(3), dq(24)] (nv,).
+        """Return v = [base_linvel(3), base_angvel(3), dq(24)] (nv,).
 
-        Misma firma que WholeBodyController.solve, pero resolviendo por niveles.
+        Same signature as WholeBodyController.solve, but solved by levels.
         """
         model = self.model
         ppin.update_kinematics(model, self.data, q)
 
-        # --- Caja de velocidades: limites articulares + limites de la base ----
+        # --- Velocity box: joint limits + base limits -------------------------
         qj = ppin.qj_from_q(model, q, self.ids)
         dq_lo = np.maximum(-self.dq_max, (self.q_min - qj) / self.dt)
         dq_hi = np.minimum(self.dq_max, (self.q_max - qj) / self.dt)
-        dq_hi = np.maximum(dq_hi, dq_lo)     # caja factible
+        dq_hi = np.maximum(dq_hi, dq_lo)     # feasible box
         lo = np.r_[-self.v_base_max * np.ones(3),
                    -self.v_base_ang_max * np.ones(3), dq_lo]
         hi = np.r_[self.v_base_max * np.ones(3),
                    self.v_base_ang_max * np.ones(3), dq_hi]
 
-        # --- Tareas del instante --------------------------------------------
+        # --- Tasks of this instant ------------------------------------------
         Jc, e_feet = self._feet_task(p_feet, R_feet)
         pB, RB = ppin.frame_pose(self.data, self.fB)
         JB = ppin.frame_jacobian(model, self.data, self.fB)
@@ -166,9 +166,9 @@ class HierarchicalQP:
                 Jp[np.arange(len(rows)), 6 + rows] = 1.0
                 tareas["postura"] = (Jp, q_post[rows] - qj[rows], self.k_post)
 
-        # --- Resolucion por niveles (jerarquia estricta) ---------------------
+        # --- Solution by levels (strict hierarchy) ---------------------------
         v = np.zeros(self.nv)
-        N = np.eye(self.nv)          # espacio nulo disponible (empieza siendo todo)
+        N = np.eye(self.nv)          # available null space (it starts as everything)
         alpha, rank_por_nivel = {}, {}
 
         for nombre in self.order:
@@ -179,11 +179,11 @@ class HierarchicalQP:
             alpha[nombre] = a
             rank_por_nivel[nombre] = r
 
-        # La caja ya se respeto nivel a nivel; esto es solo un seguro numerico.
+        # The box was already respected level by level; this is only a numerical safeguard.
         v = np.clip(v, lo, hi)
         n_top = int(np.sum((np.abs(v - hi) < 1e-9) | (np.abs(v - lo) < 1e-9)))
 
-        # --- Diagnostico ------------------------------------------------------
+        # --- Diagnostics ------------------------------------------------------
         r1 = rank_por_nivel.get(self.order[0], 0)
         leak = Jc @ v - self.k_feet * e_feet
         self.steps += 1
@@ -200,45 +200,45 @@ class HierarchicalQP:
             return np.zeros(self.nv)
         return v
 
-    # -- resumen -------------------------------------------------------------
+    # -- summary -------------------------------------------------------------
     def summary(self) -> str:
-        """Texto con la jerarquia, el espacio nulo y la fuga medida."""
+        """Text with the hierarchy, the null space and the measured leak."""
         if not self.steps:
-            return "  (HQP: sin datos)"
+            return "  (HQP: no data)"
         nd = np.array(self.null_dims)
         lp = np.array(self.leak_pos) * 1000.0        # mm/s
         nl = np.array(self.leak)
         rp = np.array(self.rank.get("pies", [0]))
         lineas = [
-            f"  HQP: {self.steps} resoluciones   orden = {' > '.join(self.order)}",
-            f"  Rango jacobiano de pies: {rp.min()}..{rp.max()} filas "
-            f"({rp.max()} de {self.nv} gdl los posee la tarea de pies)",
-            f"  Espacio nulo libre al final: {nd.min()}..{nd.max()} gdl "
-            f"(redundancia para las tareas de abajo)",
-            f"  FUGA de la tarea de prioridad 1: max {nl.max():.2e} / "
-            f"medio {nl.mean():.2e}  (0 = jerarquia perfecta)",
-            f"  Fuga (solo posicion de pies): max {lp.max():.3f} mm/s  "
-            f"medio {lp.mean():.3f} mm/s",
-            "  Satisfaccion por nivel (alpha: 1 = cumplido, <1 = recortado por limites):",
+            f"  HQP: {self.steps} solves   order = {' > '.join(self.order)}",
+            f"  Rank of the feet Jacobian: {rp.min()}..{rp.max()} rows "
+            f"({rp.max()} of {self.nv} DoF belong to the feet task)",
+            f"  Free null space at the end: {nd.min()}..{nd.max()} DoF "
+            f"(redundancy for the lower tasks)",
+            f"  LEAK of the priority 1 task: max {nl.max():.2e} / "
+            f"mean {nl.mean():.2e}  (0 = perfect hierarchy)",
+            f"  Leak (foot position only): max {lp.max():.3f} mm/s  "
+            f"mean {lp.mean():.3f} mm/s",
+            "  Achievement per level (alpha: 1 = achieved, <1 = clipped by limits):",
         ]
         for nm in self.order:
             vals = [a[nm] for a in self.alpha_hist if nm in a]
             if vals:
                 va = np.array(vals)
                 lineas.append(f"    {nm:<8} alpha min {va.min():.3f}  "
-                              f"medio {va.mean():.3f}  (recortado en "
-                              f"{int(np.sum(va < 0.999))}/{len(va)} pasos)")
+                              f"mean {va.mean():.3f}  (clipped in "
+                              f"{int(np.sum(va < 0.999))}/{len(va)} steps)")
         vt = np.array(self.n_top)
-        lineas.append(f"  Componentes de v en el tope de la caja: "
-                      f"max {vt.max()}, medio {vt.mean():.1f} de {self.nv}")
+        lineas.append(f"  Components of v at the edge of the box: "
+                      f"max {vt.max()}, mean {vt.mean():.1f} of {self.nv}")
         return "\n".join(lineas)
 
 
 # ---------------------------------------------------------------------------
-# Sonda para medir la fuga de cualquier controlador (QP ponderado incluido)
+# Probe to measure the leak of any controller (weighted QP included)
 # ---------------------------------------------------------------------------
 class PriorityProbe:
-    """Envuelve un controlador y mide cuánto se incumple la tarea de los pies."""
+    """Wrap a controller and measure how much the feet task is violated."""
 
     def __init__(self, controller, model, data):
         self.ctrl = controller
@@ -247,8 +247,8 @@ class PriorityProbe:
         self.fL = controller.fL
         self.fR = controller.fR
         self.k_feet = getattr(controller, "k_feet", 25.0)
-        self.leak = []           # norma completa (m/s y rad/s mezclados)
-        self.leak_pos = []       # solo posicion de los pies (m/s)
+        self.leak = []           # full norm (m/s and rad/s mixed)
+        self.leak_pos = []       # only foot position (m/s)
 
     def solve(self, q, p_feet, R_feet, p_base, R_base, posture=None,
               com=None, base_mask=None):
@@ -268,8 +268,8 @@ class PriorityProbe:
 
     def summary(self) -> str:
         if not self.leak:
-            return "  (sonda sin datos)"
+            return "  (probe without data)"
         nl = np.array(self.leak)
         lp = np.array(self.leak_pos) * 1000.0
-        return (f"FUGA de los pies: max {nl.max():.2e} / medio {nl.mean():.2e} "
-                f"| posicion: max {lp.max():.3f} mm/s medio {lp.mean():.3f} mm/s")
+        return (f"LEAK of the feet: max {nl.max():.2e} / mean {nl.mean():.2e} "
+                f"| position: max {lp.max():.3f} mm/s mean {lp.mean():.3f} mm/s")

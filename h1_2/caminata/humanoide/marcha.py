@@ -1,14 +1,14 @@
 """
-Plan de la caminata: pisadas, fases de apoyo, ZMP de referencia, regiones de soporte y
-trayectoria del pie en el aire (notas de la clase 07, sección 7.1):
+Walking plan: footsteps, support phases, reference ZMP, support regions and trajectory of
+the foot in the air (class 07 notes, section 7.1):
 
-  - Secuencia de pisadas conocida y tiempos de transición entre contactos.
-  - Apoyo simple: la región de soporte es el pie apoyado.  Doble apoyo: la envolvente
-    convexa de los dos pies.  El ZMP de referencia está en el centro del pie de apoyo
-    y en doble apoyo pasa linealmente de un pie al otro.
-  - Pie en el aire: xy con el polinomio sigma(s) = 10 s^3 - 15 s^4 + 6 s^5 y
-    z(s) = z_suelo + h sin^2(pi s),  s = (t - t0) / Ts.  Si la pisada gira (H1-2: giro
-    en el sitio), la orientación va por la geodésica R0 exp(sigma(s) log(R0^T R1)).
+  - Known footstep sequence and transition times between contacts.
+  - Single support: the support region is the stance foot.  Double support: the convex
+    hull of both feet.  The reference ZMP is at the center of the stance foot and in
+    double support it moves linearly from one foot to the other.
+  - Foot in the air: xy with the polynomial sigma(s) = 10 s^3 - 15 s^4 + 6 s^5 and
+    z(s) = z_ground + h sin^2(pi s),  s = (t - t0) / Ts.  If the footstep rotates (H1-2:
+    turn in place), the orientation follows the geodesic R0 exp(sigma(s) log(R0^T R1)).
 """
 import numpy as np
 import pinocchio as pin
@@ -16,7 +16,7 @@ import pinocchio as pin
 from .config import FOOT_X, FOOT_Y
 from .modelo import envolvente_convexa
 
-OFF_X = 0.5 * (FOOT_X[0] + FOOT_X[1])        # centro de la planta respecto del tobillo
+OFF_X = 0.5 * (FOOT_X[0] + FOOT_X[1])        # sole center relative to the ankle
 
 
 def centro_pie(pos, R):
@@ -25,9 +25,9 @@ def centro_pie(pos, R):
 
 def rectangulo_reducido(pos, R, *margen):
     """
-    Esquinas (antihorario) de la planta reducida: margen = (mx, my) igual adelante y atrás,
-    o (mx_atras, mx_adelante, my). H1-2: el tobillo pitch (60 Nm) solo lleva el CoP a
-    ~9 cm delante del tobillo, aunque la punta esté a 17 cm -> margen delantero mayor.
+    Corners (counterclockwise) of the reduced sole: margen = (mx, my), same at front and back,
+    or (mx_back, mx_front, my). H1-2: the ankle pitch (60 Nm) only takes the CoP to ~9 cm ahead
+    of the ankle, although the toe is at 17 cm -> larger front margin.
     """
     if len(margen) == 2:
         (ma, my), md = margen, margen[0]
@@ -40,26 +40,26 @@ def rectangulo_reducido(pos, R, *margen):
 
 class PlanMarcha:
     """
-    pies0  : {"L": (pos, R), "R": (pos, R)} poses iniciales de las plantas.
-    pasos  : [(pie, avance), ...] avance de cada pisada respecto de la posición inicial
-             de ese pie (el último paso suele juntar los pies).  avance es un número
-             (solo en x) o un par (dx, dy) para pasos con desplazamiento lateral (fase 6:
-             pisadas optimizadas que esquivan un obstáculo), o un dict {"pos", "R"} con
-             la pose absoluta de la pisada (pasos con giro; z se conserva).
-    Tiempos: t_inicio (doble apoyo inicial), t_ss (apoyo simple), t_ds (doble apoyo entre
-             pasos), t_final (doble apoyo final).  El plan empieza en t = 0.
+    pies0  : {"L": (pos, R), "R": (pos, R)} initial sole poses.
+    pasos  : [(foot, advance), ...] advance of each footstep from the initial position of that
+             foot (the last step usually brings the feet together).  advance is a number
+             (x only) or a pair (dx, dy) for steps with lateral motion (phase 6: optimized
+             footsteps that avoid an obstacle), or a dict {"pos", "R"} with the absolute
+             footstep pose (steps with rotation; z is kept).
+    Times:   t_inicio (initial double support), t_ss (single support), t_ds (double support
+             between steps), t_final (final double support).  The plan starts at t = 0.
     """
 
     def __init__(self, pies0, pasos, t_inicio, t_ss, t_ds, t_final, altura,
                  margen=(0.02, 0.012), zmp_adentro=0.0, fraccion_vuelo=1.0, retraso_xy=0.0):
         """
-        zmp_adentro   : el ZMP de referencia se pone este tanto hacia el centro (en y) desde
-                        el centro del pie de apoyo -> menos balanceo lateral del CoM.
-        fraccion_vuelo: fracción del apoyo simple que dura el vuelo del pie; el resto el pie
-                        ya está apoyado (toca el piso antes del doble apoyo).
-        retraso_xy    : fracción del vuelo al inicio y al final en que el pie solo sube/baja
-                        (el avance xy ocurre en el medio): evita que la punta roce el piso en
-                        pasos largos o laterales (fase 6).
+        zmp_adentro   : the reference ZMP is moved this much towards the center (in y) from the
+                        center of the stance foot -> less lateral sway of the CoM.
+        fraccion_vuelo: fraction of single support with the foot in the air; for the rest the foot
+                        is already down (it touches the ground before double support).
+        retraso_xy    : fraction of the swing at the start and at the end in which the foot only
+                        goes up/down (xy moves in the middle): keeps the toe from brushing the
+                        ground in long or lateral steps (phase 6).
         """
         self.altura, self.margen = altura, margen
         self.t_ss = t_ss
@@ -69,10 +69,10 @@ class PlanMarcha:
         medio = 0.5 * (centro_pie(*plan["L"]) + centro_pie(*plan["R"]))
 
         def zmp_pie(f):
-            # "hacia adentro" = hacia el otro pie (no hacia la línea media inicial: con pasos
-            # laterales los dos pies pueden quedar del mismo lado de esa línea)
-            # Se mueve a lo largo del eje lateral del pie (eje y de la planta): con pies
-            # girados (giro en el sitio) "adentro" ya no es el eje y del mundo.
+            # "inwards" = towards the other foot (not towards the initial midline: with lateral
+            # steps both feet can end up on the same side of that line)
+            # It moves along the lateral axis of the foot (sole y axis): with rotated feet
+            # (turn in place) "inwards" is no longer the world y axis.
             c = centro_pie(*plan[f]).copy()
             otro = centro_pie(*plan["R" if f == "L" else "L"])
             lateral = np.asarray(plan[f][1])[:, 1]
@@ -89,13 +89,13 @@ class PlanMarcha:
                 paso=paso, plan={f: (v[0].copy(), v[1].copy()) for f, v in plan.items()}))
             t += T
 
-        primero = "L" if pasos[0][0] == "R" else "R"            # pie de apoyo del paso 1
+        primero = "L" if pasos[0][0] == "R" else "R"            # stance foot of step 1
         agregar("DS", t_inicio, "LR", None, medio, zmp_pie(primero))
         for k, (f, avance) in enumerate(pasos, start=1):
             s = "L" if f == "R" else "R"
             p0, R0 = plan[f]
             p1, R1 = p0.copy(), R0
-            if isinstance(avance, dict):                         # pose absoluta (giro)
+            if isinstance(avance, dict):                         # absolute pose (turn)
                 p1[:2] = np.asarray(avance["pos"], float)[:2]
                 R1 = np.asarray(avance["R"], float)
             else:
@@ -106,7 +106,7 @@ class PlanMarcha:
             zmp_s = zmp_pie(s)
             agregar("SS", t_ss, s, f, zmp_s, zmp_s, destino=(p1, R1), paso=k)
             plan[f] = (p1, R1)
-            if k < len(pasos):        # doble apoyo: el ZMP pasa al pie que acaba de pisar
+            if k < len(pasos):        # double support: the ZMP moves to the foot that just landed
                 agregar("DS", t_ds, "LR", None, zmp_s, zmp_pie(f), paso=k)
             else:
                 medio = 0.5 * (centro_pie(*plan["L"]) + centro_pie(*plan["R"]))
@@ -114,7 +114,7 @@ class PlanMarcha:
         self.duracion = t
         self.n_pasos = len(pasos)
 
-    # ------------------------------------------------------------------ consultas
+    # ------------------------------------------------------------------ queries
     def segmento(self, t):
         for sg in self.segmentos:
             if t < sg["t1"]:
@@ -127,7 +127,7 @@ class PlanMarcha:
         return sg["zmp_a"] + s * (sg["zmp_b"] - sg["zmp_a"])
 
     def region(self, t, plan=None):
-        """Región de soporte prevista en t (pies reducidos por el margen de seguridad)."""
+        """Planned support region at t (feet reduced by the safety margin)."""
         sg = self.segmento(t)
         plan = plan or sg["plan"]
         pts = np.vstack([rectangulo_reducido(*plan[f], *self.margen) for f in sg["apoyo"]])
@@ -135,8 +135,8 @@ class PlanMarcha:
 
     def pie_libre(self, t, origen=None, con_giro=False):
         """
-        (pos, vel, R) deseados del pie en el aire durante el apoyo simple.
-        con_giro=True devuelve además la velocidad angular: (pos, vel, R, w).
+        Desired (pos, vel, R) of the foot in the air during single support.
+        con_giro=True also returns the angular velocity: (pos, vel, R, w).
         """
         sg = self.segmento(t)
         f = sg["libre"]
@@ -145,7 +145,7 @@ class PlanMarcha:
         T = (sg["t1"] - sg["t0"]) * self.fraccion_vuelo
         s = np.clip((t - sg["t0"]) / T, 0.0, 1.0)
         r = self.retraso_xy
-        sx = np.clip((s - r) / (1 - 2 * r), 0.0, 1.0)           # avance xy en el medio
+        sx = np.clip((s - r) / (1 - 2 * r), 0.0, 1.0)           # xy advance in the middle
         sig = 10 * sx**3 - 15 * sx**4 + 6 * sx**5
         dsig = (30 * sx**2 - 60 * sx**3 + 30 * sx**4) / (T * (1 - 2 * r)) if 0 < sx < 1 else 0.0
         pos = p0 + sig * (p1 - p0)
@@ -154,8 +154,8 @@ class PlanMarcha:
         vel[2] = dsig * (p1[2] - p0[2]) + self.altura * np.pi / T * np.sin(2 * np.pi * s)
         if not con_giro:
             return pos, vel, R0
-        # orientación por la geodésica (giro alrededor de un eje fijo, perfil sigma)
+        # orientation along the geodesic (rotation about a fixed axis, sigma profile)
         eje_ang = pin.log3(np.asarray(R0).T @ np.asarray(R1))
         R = np.asarray(R0) @ pin.exp3(sig * eje_ang)
-        w = np.asarray(R0) @ (dsig * eje_ang)                  # en ejes del mundo
+        w = np.asarray(R0) @ (dsig * eje_ang)                  # in world axes
         return pos, vel, R, w

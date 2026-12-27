@@ -1,22 +1,22 @@
 """
-Optimización de trayectorias de cuerpo completo para la patada (clase 08).
+Whole-body trajectory optimization for the kick (class 08).
 
-Modelo: el humanoide en apoyo simple sobre un pie, con los brazos bloqueados en la postura
-nominal (13 articulaciones: piernas + torso, base flotante -> nq = 20, nv = 19). El pie de
-apoyo es un contacto rígido (6 restricciones), y la dinámica de cuerpo completo es
+Model: the humanoid in single support on one foot, with the arms locked in the nominal
+posture (13 joints: legs + torso, floating base -> nq = 20, nv = 19). The stance foot is a
+rigid contact (6 constraints), and the whole-body dynamics is
 
-    M(q) a + h(q, v) = S^T tau + J_c(q)^T lambda          (lambda: llave del contacto)
-    J_c(q) v_{k+1} = 0                                    (el pie de apoyo no se mueve)
-    v_{k+1} = v_k + a_k dt,   q_{k+1} = q_k (+) v_{k+1} dt  (Euler semi-implícito)
+    M(q) a + h(q, v) = S^T tau + J_c(q)^T lambda          (lambda: contact wrench)
+    J_c(q) v_{k+1} = 0                                    (the stance foot does not move)
+    v_{k+1} = v_k + a_k dt,   q_{k+1} = q_k (+) v_{k+1} dt  (semi-implicit Euler)
 
-El contacto es físicamente posible si la fuerza normal es positiva, la fuerza tangencial
-cumple la fricción y el CoP (-m_y/f_z, m_x/f_z) cae dentro de la planta del pie.
+The contact is physically possible if the normal force is positive, the tangential force
+respects friction and the CoP (-m_y/f_z, m_x/f_z) falls inside the sole.
 
-  - optimizar_patada: transcripción directa (notebook 08-1) con CasADi + IPOPT. Todas las
-    restricciones son duras (contacto, CoP, fricción, torques, golpe a la pelota).
-  - tvlqr: TV-LQR alrededor de esa trayectoria (notebook 08-6).
-  - ilqr: iLQR (sílabo 6.7.4) sobre la misma dinámica discreta y el mismo costo; las
-    restricciones entran como penalizaciones. Entrega las ganancias K_k de realimentación.
+  - optimizar_patada: direct transcription (notebook 08-1) with CasADi + IPOPT. All
+    constraints are hard (contact, CoP, friction, torques, ball impact).
+  - tvlqr: TV-LQR around that trajectory (notebook 08-6).
+  - ilqr: iLQR (syllabus 6.7.4) on the same discrete dynamics and cost; the constraints
+    enter as penalties. It returns the feedback gains K_k.
 """
 import time
 
@@ -32,19 +32,19 @@ G = 9.81
 
 
 def error_rot(R, R_d):
-    """3 componentes del error de orientación (válido cerca de R = R_d)."""
+    """3 components of the orientation error (valid near R = R_d)."""
     E = R_d.T @ R
     return 0.5 * ca.vertcat(E[2, 1] - E[1, 2], E[0, 2] - E[2, 0], E[1, 0] - E[0, 1])
 
 
 def _triu_sim(M):
-    """crba de Pinocchio llena solo el triángulo superior: se completa la simetría."""
+    """Pinocchio's crba fills only the upper triangle: the symmetric part is completed."""
     U = ca.triu(M)
     return U + U.T - ca.diag(ca.diag(M))
 
 
 class ModeloPatada:
-    """Modelo reducido (brazos bloqueados) con funciones simbólicas de CasADi."""
+    """Reduced model (locked arms) with symbolic CasADi functions."""
 
     def __init__(self, motor_names, apoyo="L", z_punta=0.03):
         self.apoyo, self.libre = apoyo, ("R" if apoyo == "L" else "L")
@@ -66,7 +66,7 @@ class ModeloPatada:
         self.nq, self.nv, self.nu = m.nq, m.nv, m.nv - 6
         self.masa = pin.computeTotalMass(m)
 
-        # Articulaciones del modelo reducido <-> motores de PyBullet
+        # Reduced model joints <-> PyBullet motors
         self.nombres = [m.names[j] for j in range(2, m.njoints)]
         self.idx_motor = np.array([self.motor_names.index(n) for n in self.nombres])
         self.idx_bloq = np.array([i for i, n in enumerate(self.motor_names)
@@ -78,9 +78,9 @@ class ModeloPatada:
 
         self.fid_apoyo = m.getFrameId(SOLE_FRAMES[self.apoyo])
         self.fid_libre = m.getFrameId(SOLE_FRAMES[self.libre])
-        self.p_punta = np.array([FOOT_X[1], 0.0, z_punta])   # punto de golpe (planta)
+        self.p_punta = np.array([FOOT_X[1], 0.0, z_punta])   # impact point (sole)
 
-        # --------------------------------------------------- funciones simbólicas
+        # --------------------------------------------------- symbolic functions
         cm = cpin.Model(m)
         cd = cm.createData()
         q = ca.SX.sym("q", self.nq)
@@ -110,7 +110,7 @@ class ModeloPatada:
         self.f_dif = ca.Function("diferencia", [q, q2], [cpin.difference(cm, q, q2)])
         self.f_base_R = ca.Function("R_base", [q], [cd.oMi[1].rotation])
 
-    # ------------------------------------------------------------ utilidades
+    # ------------------------------------------------------------ utilities
     def q_de_pybullet(self, xb, quat_b, qa):
         q = np.zeros(self.nq)
         q[:3], q[3:7] = xb, np.asarray(quat_b) / np.linalg.norm(quat_b)
@@ -118,20 +118,20 @@ class ModeloPatada:
         return q
 
     def v_de_pybullet(self, q, vb, wb, dqa):
-        """Velocidad de Pinocchio (base en el marco local) desde la medición de PyBullet."""
+        """Pinocchio velocity (base in the local frame) from the PyBullet measurement."""
         R = np.array(self.f_base_R(q))
         return np.r_[R.T @ vb, R.T @ wb, np.asarray(dqa)[self.idx_motor]]
 
     def qa_completo(self, q):
-        """Ángulos de los 23 motores (brazos en la postura nominal)."""
+        """Angles of the 23 motors (arms in the nominal posture)."""
         qa = self.qa_nom.copy()
         qa[self.idx_motor] = np.asarray(q)[7:]
         return qa
 
     def dinamica_discreta(self, dt):
         """
-        x_{k+1} = F(x_k, tau_k) con el contacto rígido (sistema KKT), en MX para poder
-        derivarla: devuelve (q+, v+, lambda).
+        x_{k+1} = F(x_k, tau_k) with the rigid contact (KKT system), in MX so that it can be
+        differentiated: returns (q+, v+, lambda).
         """
         q = ca.MX.sym("q", self.nq)
         v = ca.MX.sym("v", self.nv)
@@ -149,12 +149,12 @@ class ModeloPatada:
 
 
 # ============================================================================
-# Postura estática en un pie (estado inicial y final de la patada)
+# Static posture on one foot (initial and final state of the kick)
 # ============================================================================
 def postura_un_pie(mod, pies, altura=0.03, adelante_com=0.025, q_guess=None):
     """
-    IK estática: pie de apoyo en su lugar, pie libre levantado 'altura', CoM sobre el centro
-    del pie de apoyo y torques de gravedad compatibles con el contacto.
+    Static IK: stance foot in place, swing foot lifted 'altura', CoM over the center of the
+    stance foot and gravity torques compatible with the contact.
     """
     p_s, R_s = pies[mod.apoyo]
     p_l, R_l = pies[mod.libre]
@@ -181,15 +181,15 @@ def postura_un_pie(mod, pies, altura=0.03, adelante_com=0.025, q_guess=None):
 
 
 # ============================================================================
-# Transcripción directa de la patada (CasADi + IPOPT)
+# Direct transcription of the kick (CasADi + IPOPT)
 # ============================================================================
 def optimizar_patada(mod, q0, p_contacto, direccion, v_golpe, T=1.2, N=60, t_golpe=0.66,
                      margen=(0.02, 0.01), mu=0.6, w_tau=1.0, w_post=0.5, w_acc=1e-3,
                      verbose=False, q_guess=None, v_guess=None, u_guess=None):
     """
-    Minimiza el esfuerzo  sum dt (|tau/tau_max|^2 + ...)  sujeto a la dinámica con contacto,
-    al golpe (en t_golpe la punta del pie libre está en p_contacto y avanza en 'direccion' a
-    v_golpe m/s o más) y a volver quieto a la postura inicial al final.
+    Minimize the effort  sum dt (|tau/tau_max|^2 + ...)  subject to the contact dynamics, the
+    impact (at t_golpe the toe of the swing foot is at p_contacto and moves along 'direccion'
+    at v_golpe m/s or more) and to come back to rest at the initial posture at the end.
     """
     dt = T / N
     k_golpe = int(round(t_golpe / dt))
@@ -206,7 +206,7 @@ def optimizar_patada(mod, q0, p_contacto, direccion, v_golpe, T=1.2, N=60, t_gol
 
     opti.subject_to(Q[:, 0] == q0)
     opti.subject_to(V[:, 0] == 0)
-    opti.subject_to(V[:, 1] == 0)             # empieza quieto (equilibrio estático)
+    opti.subject_to(V[:, 1] == 0)             # starts at rest (static equilibrium)
     costo = 0
     x_lo, x_hi = FOOT_X[0] + margen[0], FOOT_X[1] - margen[0]
     y_lo, y_hi = FOOT_Y[0] + margen[1], FOOT_Y[1] - margen[1]
@@ -214,11 +214,11 @@ def optimizar_patada(mod, q0, p_contacto, direccion, v_golpe, T=1.2, N=60, t_gol
         qk, vk, vk1, uk, lk = Q[:, k], V[:, k], V[:, k + 1], U[:, k], L[:, k]
         ak = (vk1 - vk) / dt
         Jk = mod.f_Jc(qk)
-        # Dinámica de cuerpo completo con contacto (dinámica inversa)
+        # Whole-body dynamics with contact (inverse dynamics)
         opti.subject_to(mod.f_rnea(qk, vk, ak) == ca.vertcat(np.zeros(6), uk) + Jk.T @ lk)
         opti.subject_to(Jk @ vk1 == 0)
         opti.subject_to(Q[:, k + 1] == mod.f_int(qk, vk1 * dt))
-        # Contacto: normal, fricción, CoP dentro del pie (reducido) y momento de giro
+        # Contact: normal force, friction, CoP inside the (reduced) foot and yaw moment
         fx, fy, fz, mx, my, mz = [lk[i] for i in range(6)]
         opti.subject_to(fz >= 0.2 * mod.masa * G)
         opti.subject_to(opti.bounded(-mu * fz, fx, mu * fz))
@@ -234,29 +234,29 @@ def optimizar_patada(mod, q0, p_contacto, direccion, v_golpe, T=1.2, N=60, t_gol
         _, _, pl, Rl, _ = mod.f_poses(qk)
         talon, dedos = mod.f_bordes(qk)
         opti.subject_to(opti.bounded(mod.q_min, qk[7:], mod.q_max))
-        opti.subject_to(opti.bounded(-10, V[6:, k], 10))   # límite del URDF: 10.47 rad/s
-        # El pie libre no toca el piso ni choca con la pierna de apoyo
+        opti.subject_to(opti.bounded(-10, V[6:, k], 10))   # URDF limit: 10.47 rad/s
+        # The swing foot does not touch the ground or hit the stance leg
         opti.subject_to(pl[2] >= 0.012)
         opti.subject_to(talon[2] >= 0.006)
         opti.subject_to(dedos[2] >= 0.006)
         lado = np.sign(pl0[1] - ps0[1])
         opti.subject_to(lado * (pl[1] - ps0[1]) >= 0.10)
-        # El pie libre se mantiene plano en roll y sin girar en yaw (costo suave)
+        # The swing foot stays flat in roll and without yaw (soft cost)
         costo += 0.5 * dt * (ca.sumsqr(Rl[2, 1]) + ca.sumsqr(Rl[1, 0]))
-    # Golpe
+    # Impact
     punta, v_punta = mod.f_punta(Q[:, k_golpe], V[:, k_golpe])
     opti.subject_to(punta == p_contacto)
     opti.subject_to(ca.dot(v_punta, direccion) >= v_golpe)
     lateral = v_punta - ca.dot(v_punta, direccion) * direccion
     opti.subject_to(opti.bounded(-0.15, lateral, 0.15))
-    # Final: quieto, pie libre donde empezó y CoM sobre el pie de apoyo
+    # End: at rest, swing foot where it started and CoM over the stance foot
     _, _, plN, RlN, comN = mod.f_poses(Q[:, N])
     opti.subject_to(V[:, N] == 0)
     opti.subject_to(plN == pl0)
     opti.subject_to(error_rot(RlN, Rl0) == 0)
     opti.minimize(costo)
 
-    # Estimación inicial: postura quieta con los torques de gravedad
+    # Initial guess: still posture with the gravity torques
     if q_guess is None:
         q_guess = np.repeat(q0[:, None], N + 1, axis=1)
         v_guess = np.zeros((nv, N + 1))
@@ -282,16 +282,16 @@ def optimizar_patada(mod, q0, p_contacto, direccion, v_golpe, T=1.2, N=60, t_gol
                L=np.asarray(val(L)), costo=float(val(costo)), dt=dt, N=N, T=T,
                k_golpe=k_golpe, t=np.linspace(0, T, N + 1))
     it = stats.get("iterations", {})
-    res["historia"] = np.asarray(it.get("obj", []), float)      # costo en cada iteración
-    res["inf_pr"] = np.asarray(it.get("inf_pr", []), float)     # violación de restricciones
+    res["historia"] = np.asarray(it.get("obj", []), float)      # cost at each iteration
+    res["inf_pr"] = np.asarray(it.get("inf_pr", []), float)     # constraint violation
     return res
 
 
 def evaluar_patada(mod, res, q0, p_contacto, direccion, v_golpe, mu=0.6, w_tau=1.0,
                    w_post=0.5, w_acc=1e-3):
     """
-    Métricas comunes para comparar métodos sobre la misma trayectoria discreta
-    (Q, V, U): costo, defecto de la dinámica, márgenes del contacto, golpe y final.
+    Common metrics to compare methods on the same discrete trajectory (Q, V, U): cost,
+    dynamics defect, contact margins, impact and end.
     """
     Q, V, U = res["Q"], res["V"], res["U"]
     N = U.shape[1]
@@ -336,7 +336,7 @@ def evaluar_patada(mod, res, q0, p_contacto, direccion, v_golpe, mu=0.6, w_tau=1
 
 
 def torques_estaticos(mod, q):
-    """Llave del contacto y torques que sostienen la postura q quieta (v = a = 0)."""
+    """Contact wrench and torques that hold the posture q still (v = a = 0)."""
     tau_g = np.array(mod.f_rnea(q, np.zeros(mod.nv), np.zeros(mod.nv))).ravel()
     J = np.array(mod.f_Jc(q))
     lam = np.linalg.solve(J[:, :6].T, tau_g[:6])
@@ -345,13 +345,13 @@ def torques_estaticos(mod, q):
 
 
 # ============================================================================
-# Linealización y TV-LQR (notebook 08-6)
+# Linearization and TV-LQR (notebook 08-6)
 # ============================================================================
 def funcion_AB(mod, dt):
     """
-    Linealización discreta alrededor de la referencia, en coordenadas del espacio tangente
-    (la base tiene un cuaternión):  dx = [q_ref (-) q ; v - v_ref]  (2 nv),  du = tau - tau_ref.
-    Devuelve una función (q_k, v_k, u_k, q_{k+1}, v_{k+1}) -> (A_k, B_k).
+    Discrete linearization around the reference, in tangent space coordinates (the base has a
+    quaternion):  dx = [q_ref (-) q ; v - v_ref]  (2 nv),  du = tau - tau_ref.
+    Returns a function (q_k, v_k, u_k, q_{k+1}, v_{k+1}) -> (A_k, B_k).
     """
     F = mod.dinamica_discreta(dt)
     nq, nv, nu = mod.nq, mod.nv, mod.nu
@@ -374,8 +374,8 @@ def funcion_AB(mod, dt):
 
 def referencia_fina(mod, res, n_sub):
     """
-    Divide cada intervalo de la transcripción en n_sub pasos de control: q se interpola en
-    el espacio tangente, v linealmente y el torque se mantiene (ZOH).
+    Split each transcription interval into n_sub control steps: q is interpolated in tangent
+    space, v linearly, and the torque is held (ZOH).
     """
     Q, V, U = res["Q"], res["V"], res["U"]
     N = U.shape[1]
@@ -393,7 +393,7 @@ def referencia_fina(mod, res, n_sub):
 
 def tvlqr(AB, Qr, Vr, Ur, Qx, Ru, P_N=None):
     """
-    Recursión de Riccati hacia atrás (notebook 08-6):
+    Backward Riccati recursion (notebook 08-6):
         K_k = (R + B^T P B)^-1 B^T P A,   P <- Q + A^T P A - A^T P B K_k
     """
     N = Ur.shape[1]

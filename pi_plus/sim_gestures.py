@@ -1,8 +1,8 @@
-"""Gestos con los pies fijos: saludar, mirar a los lados y levantar los brazos.
+"""Gestures with fixed feet: waving, looking to the sides and raising the arms.
 
-Uso:
-    python sim_gestures.py              # con ventana
-    python sim_gestures.py --headless   # solo el error de seguimiento
+Usage:
+    python sim_gestures.py              # with window
+    python sim_gestures.py --headless   # tracking error only
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ DT = 1.0 / 240.0
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Gestos del PI Plus")
+    ap = argparse.ArgumentParser(description="Gestures of the PI Plus")
     ap.add_argument("--headless", action="store_true")
     ap.add_argument("--loops", type=float, default=1.0)
     args = ap.parse_args()
@@ -43,18 +43,18 @@ def main() -> None:
     base_pos = np.array([0.0, 0.0, ppr.START_HEIGHT])
     base_quat = np.array([0.0, 0.0, 0.0, 1.0])
 
-    # Pose fija de pies y base (el robot no se desplaza: solo hace gestos).
+    # Fixed pose of the feet and the base (the robot does not move around: it only gestures).
     q = ppin.q_from_state(model, base_pos, base_quat, qj, ids)
     ppin.update_kinematics(model, data, q)
     pL, R_L = ppin.frame_pose(data, wbc.fL)
     pR, R_R = ppin.frame_pose(data, wbc.fR)
 
     gestures = pg.Gestures(names)
-    print(f"Secuencia: {', '.join(n for n, _, _ in gestures.segments)}  "
+    print(f"Sequence: {', '.join(n for n, _, _ in gestures.segments)}  "
           f"(total {gestures.total:.1f}s)")
 
     def apply(t):
-        """Un paso de control en el tiempo t. Devuelve error max de joints gestuales (rad)."""
+        """One control step at time t. Returns the max error of the gesture joints (rad)."""
         q_tgt, mask, w_post = gestures.pose(t)
         q = ppin.q_from_state(model, base_pos, base_quat, qj, ids)
         v = wbc.solve(q, (pL, pR), (R_L, R_R), base_pos, np.eye(3),
@@ -69,7 +69,7 @@ def main() -> None:
     n = int(args.loops * gestures.total / DT)
 
     if args.headless:
-        # Medimos el error en regimen (ultimo 45% de cada gesto), no en el arranque.
+        # The error is measured in steady state (last 45% of each gesture), not at the start.
         worst = 0.0
         for k in range(n):
             t = k * DT
@@ -78,14 +78,14 @@ def main() -> None:
             for _, start, dur in gestures.segment_bounds():
                 if start <= tt < start + dur and (tt - start) > 0.55 * dur:
                     worst = max(worst, float(np.abs((qj - q_tgt)[mask]).max()))
-        print(f"Headless OK ({args.loops} bucle(s), {n} pasos).")
-        print(f"  Error max de joints gestuales (en regimen): {worst * 1000:.0f} mrad")
+        print(f"Headless OK ({args.loops} loop(s), {n} steps).")
+        print(f"  Max error of the gesture joints (steady state): {worst * 1000:.0f} mrad")
         p.disconnect()
         return
 
     p.resetDebugVisualizerCamera(1.3, 55, -12, [0.05, 0, 0.35])
     p.configureDebugVisualizer(p.COV_ENABLE_RENDERING, 1)
-    print("Haciendo gestos... Ctrl+C para salir.\n")
+    print("Playing the gestures... Ctrl+C to exit.\n")
     last = None
     try:
         k = 0

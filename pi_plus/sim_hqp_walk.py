@@ -1,14 +1,13 @@
-"""Marcha LIPM/ZMP con el control jerárquico (HQP).
+"""LIPM/ZMP walk with the hierarchical control (HQP).
 
-Usa la misma planificación que sim_walk_lipm.py; solo cambia el control de cuerpo
-completo.
+It uses the same planning as sim_walk_lipm.py; only the whole-body control changes.
 
-Uso:
-    python sim_hqp_walk.py                  # con ventana
-    python sim_hqp_walk.py --headless       # solo métricas
-    python sim_hqp_walk.py --vs             # compara con el QP ponderado
+Usage:
+    python sim_hqp_walk.py                  # with window
+    python sim_hqp_walk.py --headless       # metrics only
+    python sim_hqp_walk.py --vs             # compare with the weighted QP
     python sim_hqp_walk.py --cycles 12
-    python sim_hqp_walk.py --once           # reproduce una sola vez
+    python sim_hqp_walk.py --once           # play only once
 """
 
 from __future__ import annotations
@@ -26,9 +25,9 @@ DT = swl.DT
 
 # ---------------------------------------------------------------------------
 def key_metrics(p) -> dict:
-    """Resumen numerico de una marcha (pies, CoM, ZMP, avance)."""
+    """Numeric summary of one walk (feet, CoM, ZMP, advance)."""
     N, T, z_c = p["N"], p["T"], p["z_c"]
-    s = int(T / DT)                     # regimen: sin el primer ciclo
+    s = int(T / DT)                     # steady state: without the first cycle
     com_hist, com_ref, Z = p["com_hist"], p["com_ref"], p["Z"]
     zmp = plip.implied_zmp(com_hist[:, :2], DT, z_c)
     ce = np.linalg.norm(com_hist[s:, :2] - com_ref[s:, :2], axis=1)
@@ -45,18 +44,18 @@ def key_metrics(p) -> dict:
     }
 
 
-def tabla(a: dict, b: dict, nom_a="QP ponderado", nom_b="HQP jerarquico") -> str:
+def tabla(a: dict, b: dict, nom_a="weighted QP", nom_b="hierarchical HQP") -> str:
     filas = [
-        ("Error pies max [mm]", "pies", 1),
-        ("Error pies medio [mm]", "pies_med", 1),
-        ("Error CoM max [mm]", "com", 1),
-        ("Error CoM medio [mm]", "com_med", 2),
-        ("Error ZMP max [mm]", "zmp", 1),
-        ("Error ZMP mediana [mm]", "zmp_med", 1),
-        ("ZMP dentro [%]", "dentro", 0),
-        ("Avance de la base [m]", "avance", 3),
+        ("Max feet error [mm]", "pies", 1),
+        ("Mean feet error [mm]", "pies_med", 1),
+        ("Max CoM error [mm]", "com", 1),
+        ("Mean CoM error [mm]", "com_med", 2),
+        ("Max ZMP error [mm]", "zmp", 1),
+        ("Median ZMP error [mm]", "zmp_med", 1),
+        ("ZMP inside [%]", "dentro", 0),
+        ("Base advance [m]", "avance", 3),
     ]
-    out = [f"  {'metrica':<24} {nom_a:>14} {nom_b:>14}"]
+    out = [f"  {'metric':<24} {nom_a:>14} {nom_b:>14}"]
     out.append("  " + "-" * 54)
     for etiqueta, k, dec in filas:
         out.append(f"  {etiqueta:<24} {a[k]:>14.{dec}f} {b[k]:>14.{dec}f}")
@@ -66,29 +65,29 @@ def tabla(a: dict, b: dict, nom_a="QP ponderado", nom_b="HQP jerarquico") -> str
 # ---------------------------------------------------------------------------
 def main() -> None:
     ap = argparse.ArgumentParser(
-        description="Marcha LIPM/ZMP con WBC jerarquico (HQP + espacio nulo)")
+        description="LIPM/ZMP walk with hierarchical WBC (HQP + null space)")
     ap.add_argument("--headless", action="store_true")
     ap.add_argument("--cycles", type=float, default=6.0)
-    ap.add_argument("--T", type=float, default=1.5, help="periodo del ciclo [s]")
-    ap.add_argument("--step", type=float, default=0.08, help="largo de paso [m]")
-    ap.add_argument("--height", type=float, default=0.04, help="altura de levante [m]")
+    ap.add_argument("--T", type=float, default=1.5, help="cycle period [s]")
+    ap.add_argument("--step", type=float, default=0.08, help="step length [m]")
+    ap.add_argument("--height", type=float, default=0.04, help="lift height [m]")
     ap.add_argument("--w-com", type=float, default=1000.0)
     ap.add_argument("--k-com", type=float, default=30.0)
     ap.add_argument("--probe", action="store_true",
-                    help="medir tambien la fuga de la tarea de pies (mas lento)")
+                    help="also measure the leak of the feet task (slower)")
     ap.add_argument("--order", default=",".join(phqp.ORDEN_DEFECTO),
-                    help="orden de prioridad, de mas a menos: "
-                         "com,pies,base,postura (por defecto) o p.ej. "
-                         "pies,base,com,postura para ver la diferencia")
+                    help="priority order, from highest to lowest: "
+                         "com,pies,base,postura (default) or e.g. "
+                         "pies,base,com,postura to see the difference")
     ap.add_argument("--vs", action="store_true",
-                    help="calcular tambien el QP ponderado y comparar metricas")
+                    help="also compute the weighted QP and compare the metrics")
     ap.add_argument("--once", action="store_true",
-                    help="reproducir una sola vez (por defecto repite en bucle)")
+                    help="play only once (by default it repeats in a loop)")
     args = ap.parse_args()
     order = tuple(x.strip() for x in args.order.split(",") if x.strip())
 
-    print(f"Calculando la marcha con HQP (Pinocchio + proyeccion al espacio nulo).\n"
-          f"  Prioridad (de mas a menos): {' > '.join(order)}")
+    print(f"Computing the walk with the HQP (Pinocchio + null space projection).\n"
+          f"  Priority (highest to lowest): {' > '.join(order)}")
     holder = {}
 
     def factory(model, data, dt):
@@ -110,7 +109,7 @@ def main() -> None:
         print(holder["probe"].summary())
 
     if args.vs:
-        print("\nCalculando la misma marcha con el QP ponderado (para comparar)...")
+        print("\nComputing the same walk with the weighted QP (to compare)...")
         q = swl.plan_walk(args.cycles, args.T, args.step, args.height,
                           args.w_com, args.k_com, verbose=False)
         print()

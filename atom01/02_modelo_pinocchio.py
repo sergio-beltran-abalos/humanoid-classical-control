@@ -1,18 +1,18 @@
 """
-Fase 1: modelo del humanoide en Pinocchio y verificación contra PyBullet.
+Phase 1: Pinocchio model of the humanoid, checked against PyBullet.
 
-Basado en las clases 05 (robots con base flotante) y el notebook 06b-1.
+Based on class 05 (floating-base robots) and notebook 06b-1.
 
-Pruebas:
-  1. Modelo: nq, nv, masa total y correspondencia de articulaciones.
-  2. Cinemática directa: CoM y pose de las plantas en configuraciones aleatorias.
-  3. Jacobianos: J_com * dq y J_pie * dq comparados con las velocidades de PyBullet.
-  4. Simulación dinámica: el robot se para en la postura nominal y se dibuja
-     la proyección del CoM y el polígono de soporte.
+Tests:
+  1. Model: nq, nv, total mass and joint mapping.
+  2. Forward kinematics: CoM and sole poses in random configurations.
+  3. Jacobians: J_com * dq and J_foot * dq against the PyBullet velocities.
+  4. Dynamic simulation: the robot stands in the nominal posture, with the CoM
+     projection and the support polygon drawn.
 
-Uso (entorno conda "pibot"):
-  python 02_modelo_pinocchio.py            # con ventana
-  python 02_modelo_pinocchio.py --sin-gui  # solo las pruebas numéricas
+Usage (conda environment "pibot"):
+  python 02_modelo_pinocchio.py            # with window
+  python 02_modelo_pinocchio.py --sin-gui  # numerical tests only
 """
 import argparse
 import time
@@ -29,7 +29,7 @@ rng = np.random.default_rng(0)
 
 
 def pose_aleatoria(robot):
-    """Base en posición/orientación aleatoria y articulaciones dentro de sus límites."""
+    """Random base position/orientation and joints within their limits."""
     xb = rng.uniform([-0.5, -0.5, 0.6], [0.5, 0.5, 1.2])
     rpy = rng.uniform(-0.6, 0.6, 3)
     quat = np.asarray(p.getQuaternionFromEuler(rpy.tolist()))
@@ -39,19 +39,19 @@ def pose_aleatoria(robot):
 
 def prueba_modelo(robot, modelo):
     print("=" * 70)
-    print("1. MODELO")
+    print("1. MODEL")
     print(f"   Pinocchio: nq = {modelo.nq}, nv = {modelo.nv}")
-    print(f"   Articulaciones actuadas: {len(robot.motor_names)}")
-    print(f"   Masa total Pinocchio: {modelo.mass:.3f} kg")
+    print(f"   Actuated joints: {len(robot.motor_names)}")
+    print(f"   Total mass Pinocchio: {modelo.mass:.3f} kg")
     m_pb = sum(p.getDynamicsInfo(robot.body_id, j, physicsClientId=robot.client)[0]
                for j in range(-1, p.getNumJoints(robot.body_id, physicsClientId=robot.client)))
-    print(f"   Masa total PyBullet:  {m_pb:.3f} kg")
-    print(f"   Índices de velocidad en Pinocchio: {modelo.pin_v_indices}")
+    print(f"   Total mass PyBullet:  {m_pb:.3f} kg")
+    print(f"   Velocity indices in Pinocchio: {modelo.pin_v_indices}")
 
 
 def prueba_cinematica(robot, modelo, n=20):
     print("=" * 70)
-    print(f"2. CINEMÁTICA DIRECTA ({n} configuraciones aleatorias)")
+    print(f"2. FORWARD KINEMATICS ({n} random configurations)")
     err_com, err_pos, err_rot = [], [], []
     for _ in range(n):
         xb, quat, qa = pose_aleatoria(robot)
@@ -66,20 +66,20 @@ def prueba_cinematica(robot, modelo, n=20):
             R_pb = np.reshape(p.getMatrixFromQuaternion(quat_pb), (3, 3))
             err_pos.append(np.linalg.norm(pos_pin - pos_pb))
             err_rot.append(np.linalg.norm(R_pin - R_pb))
-    print(f"   Error máx. CoM:              {max(err_com):.2e} m")
-    print(f"   Error máx. posición plantas: {max(err_pos):.2e} m")
-    print(f"   Error máx. rotación plantas: {max(err_rot):.2e}")
+    print(f"   Max CoM error:               {max(err_com):.2e} m")
+    print(f"   Max sole position error: {max(err_pos):.2e} m")
+    print(f"   Max sole rotation error: {max(err_rot):.2e}")
     return max(err_com + err_pos + err_rot)
 
 
 def prueba_jacobianos(robot, modelo, n=20):
     """
-    Se imponen velocidades aleatorias en PyBullet y se comparan con J * dq:
-      - CoM: velocidad del centro de masa total (promedio ponderado de los eslabones)
-      - pies: velocidad angular del eslabón del tobillo y lineal de su centro de masa
+    Random velocities are set in PyBullet and compared with J * dq:
+      - CoM: velocity of the total center of mass (mass-weighted average of the links)
+      - feet: angular velocity of the ankle link and linear velocity of its center of mass
     """
     print("=" * 70)
-    print(f"3. JACOBIANOS ({n} configuraciones y velocidades aleatorias)")
+    print(f"3. JACOBIANS ({n} random configurations and velocities)")
     c = robot.client
     n_links = p.getNumJoints(robot.body_id, physicsClientId=c)
     masas = np.array([p.getDynamicsInfo(robot.body_id, j, physicsClientId=c)[0]
@@ -96,7 +96,7 @@ def prueba_jacobianos(robot, modelo, n=20):
         modelo.update(st["xb"], st["quat_b"], st["qa"])
         dq = np.r_[st["vb"], st["wb"], st["dqa"]]
 
-        # Velocidad del CoM en PyBullet
+        # CoM velocity in PyBullet
         v_links = [np.asarray(p.getBaseVelocity(robot.body_id, physicsClientId=c)[0])]
         for j in range(n_links):
             v_links.append(np.asarray(p.getLinkState(robot.body_id, j, computeLinkVelocity=1,
@@ -104,7 +104,7 @@ def prueba_jacobianos(robot, modelo, n=20):
         v_com_pb = (masas[:, None] * np.array(v_links)).sum(0) / masas.sum()
         err_com.append(np.linalg.norm(modelo.com()[1] @ dq - v_com_pb))
 
-        # Pies: velocidad del centro de masa del eslabón del tobillo
+        # Feet: velocity of the center of mass of the ankle link
         for pie, frame in SOLE_FRAMES.items():
             ls = p.getLinkState(robot.body_id, robot.foot_link_ids[pie],
                                 computeLinkVelocity=1, physicsClientId=c)
@@ -114,17 +114,17 @@ def prueba_jacobianos(robot, modelo, n=20):
             v_cm = v_sole + np.cross(w, p_cm - modelo.pose(frame)[0])
             err_w.append(np.linalg.norm(w - w_pb))
             err_v.append(np.linalg.norm(v_cm - v_pb))
-    print(f"   Error máx. J_com dq:          {max(err_com):.2e} m/s")
-    print(f"   Error máx. vel. angular pies: {max(err_w):.2e} rad/s")
-    print(f"   Error máx. vel. lineal pies:  {max(err_v):.2e} m/s")
+    print(f"   Max error J_com dq:           {max(err_com):.2e} m/s")
+    print(f"   Max foot angular vel. error: {max(err_w):.2e} rad/s")
+    print(f"   Max foot linear vel. error:   {max(err_v):.2e} m/s")
     return max(err_com + err_w + err_v)
 
 
 def prueba_de_pie(robot, modelo, segundos=4.0, gui=True):
     print("=" * 70)
-    print("4. SIMULACIÓN DINÁMICA: robot de pie en la postura nominal")
+    print("4. DYNAMIC SIMULATION: robot standing in the nominal posture")
     qa0 = postura_nominal(robot.motor_names)
-    # Altura de la base para que las plantas queden a ras del suelo con esta postura
+    # Base height that leaves the soles at ground level in this posture
     modelo.update([0, 0, 0], [0, 0, 0, 1], qa0)
     z_planta = min(modelo.pose(f)[0][2] for f in SOLE_FRAMES.values())
     robot.set_initial([0, 0, -z_planta + 0.002], [0, 0, 0, 1], qa0)
@@ -145,12 +145,12 @@ def prueba_de_pie(robot, modelo, segundos=4.0, gui=True):
     poligono = modelo.support_polygon()
     rpy = p.getEulerFromQuaternion(st["quat_b"].tolist())
     print(f"   Base: z = {st['xb'][2]:.3f} m, rpy = {np.round(rpy, 3)}")
-    print(f"   CoM: {com}  (altura {com[2]:.3f} m)")
-    print(f"   Contacto pies: L = {robot.in_contact('L')}, R = {robot.in_contact('R')}")
+    print(f"   CoM: {com}  (height {com[2]:.3f} m)")
+    print(f"   Foot contact: L = {robot.in_contact('L')}, R = {robot.in_contact('R')}")
     for pie, (pos, _) in modelo.feet().items():
-        print(f"   Planta {pie}: {pos}")
+        print(f"   Sole {pie}: {pos}")
     margen = margen_en_poligono(com[:2], poligono)
-    print(f"   Margen del CoM dentro del polígono de soporte: {100*margen:.1f} cm")
+    print(f"   CoM margin inside the support polygon: {100*margen:.1f} cm")
     return margen
 
 
@@ -159,7 +159,7 @@ def main():
     ap.add_argument("--sin-gui", action="store_true")
     args = ap.parse_args()
 
-    # Pruebas numéricas en un simulador sin ventana y sin gravedad
+    # Numerical tests in a simulator with no window and no gravity
     robot = Robot(gui=False)
     p.setGravity(0, 0, 0, physicsClientId=robot.client)
     modelo = Pin(robot.motor_names)
@@ -168,17 +168,17 @@ def main():
     e2 = prueba_jacobianos(robot, modelo)
     robot.close()
 
-    # Simulación dinámica (con ventana si se pide)
+    # Dynamic simulation (with a window if requested)
     robot = Robot(gui=not args.sin_gui)
     margen = prueba_de_pie(robot, modelo, gui=not args.sin_gui)
 
     print("=" * 70)
-    # PyBullet calcula parte de la cinemática en precisión simple (float32), por eso
-    # los errores son del orden de 1e-5 y no de 1e-12.
+    # PyBullet computes part of the kinematics in single precision (float32), so
+    # errors are around 1e-5 instead of 1e-12.
     ok = e1 < 1e-4 and e2 < 1e-4 and margen > 0
-    print("RESULTADO:", "TODO CORRECTO" if ok else "REVISAR")
+    print("RESULT:", "ALL CORRECT" if ok else "CHECK")
     if not args.sin_gui:
-        print("Cierra la ventana de PyBullet para terminar.")
+        print("Close the PyBullet window to finish.")
         try:
             while p.isConnected(robot.client):
                 robot.set_joints(postura_nominal(robot.motor_names))

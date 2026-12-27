@@ -1,12 +1,12 @@
 """
-Componente divergente del movimiento (DCM) y punto de captura (CP).
-Notas de la clase 07, secciones 4 (Dinámica divergente) y 7.2 (Control de balance mediante DCM).
+Divergent component of motion (DCM) and capture point (CP).
+Class 07 notes, sections 4 (divergent dynamics) and 7.2 (balance control with the DCM).
 
   DCM / CP          :  xi = x_cm + xdot_cm / omega,      xidot = omega (xi - x_z)       (9), (12)
   CoM               :  xdot_cm = omega (xi - x_cm)                                      (11)
-  Ley de control    :  x_z^d = xi - xidot_ref/omega + (k_xi/omega) (xi - xi_ref)          (24)
-  ZMP realizable    :  min 1/2 |x_z - x_z^d|^2   s.a.  H x_z <= d   (región de soporte)
-  CP al contacto    :  x_cp^T = xbar_z + (x_cp^0 - xbar_z) e^(omega T)   (paso que dura T)
+  Control law       :  x_z^d = xi - xidot_ref/omega + (k_xi/omega) (xi - xi_ref)          (24)
+  Feasible ZMP      :  min 1/2 |x_z - x_z^d|^2   s.t.  H x_z <= d   (support region)
+  CP at touchdown   :  x_cp^T = xbar_z + (x_cp^0 - xbar_z) e^(omega T)   (step of duration T)
 """
 import numpy as np
 import proxsuite
@@ -19,13 +19,13 @@ def dcm(com_xy, vcom_xy, omega):
 
 
 def zmp_deseado(xi, xi_ref, omega, k_xi, dxi_ref=None):
-    """Ley de control del DCM (ec. 24): el error del DCM converge como e^(-k_xi t)."""
+    """DCM control law (eq. 24): the DCM error converges as e^(-k_xi t)."""
     dxi_ref = np.zeros(2) if dxi_ref is None else np.asarray(dxi_ref)
     return xi - dxi_ref / omega + (k_xi / omega) * (xi - xi_ref)
 
 
 def simplificar_poligono(poligono, tol=1e-6):
-    """Quita vértices casi colineales (bordes casi paralelos vuelven mal condicionado el QP)."""
+    """Remove almost collinear vertices (almost parallel edges make the QP ill-conditioned)."""
     P = np.asarray(poligono, float)
     keep = []
     n = len(P)
@@ -38,7 +38,7 @@ def simplificar_poligono(poligono, tol=1e-6):
 
 
 def _proyeccion_geometrica(z, P):
-    """Punto más cercano del borde de un polígono convexo (respaldo exacto del QP)."""
+    """Closest point on the edge of a convex polygon (exact fallback for the QP)."""
     mejor, dmin = None, np.inf
     for i in range(len(P)):
         a, b = P[i], P[(i + 1) % len(P)]
@@ -52,7 +52,7 @@ def _proyeccion_geometrica(z, P):
 
 
 def proyectar_zmp(z_d, poligono):
-    """ZMP realizable más cercano a z_d dentro del polígono de soporte (QP con ProxQP)."""
+    """Feasible ZMP closest to z_d inside the support polygon (QP with ProxQP)."""
     z_d = np.asarray(z_d, float)
     P = simplificar_poligono(poligono)
     H, d = semiplanos(P)
@@ -69,5 +69,5 @@ def proyectar_zmp(z_d, poligono):
 
 
 def cp_al_contacto(xi0, z_bar, omega, T):
-    """Punto de captura previsto al final de un paso de duración T con el ZMP fijo en z_bar."""
+    """Capture point predicted at the end of a step of duration T with the ZMP fixed at z_bar."""
     return np.asarray(z_bar) + (np.asarray(xi0) - np.asarray(z_bar)) * np.exp(omega * T)

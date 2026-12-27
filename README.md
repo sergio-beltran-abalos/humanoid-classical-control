@@ -158,7 +158,7 @@ python 06_empujones_dcm.py             # with the simulation window
 python 06_empujones_dcm.py --sin-gui   # results and plots only
 ```
 
-In `pi_plus/` the option is `--headless`. Each script starts with a short description and its options. Tested on Windows 11 with Python 3.11. Code comments and console output are in Spanish.
+In `pi_plus/` the option is `--headless`. Each script starts with a short description and its options. Tested on Windows 11 with Python 3.11. File names, variable names and command-line options are in Spanish (`--sin-gui` means "no window").
 
 ```text
 atom01/      model, balance, walking, pushes and kick

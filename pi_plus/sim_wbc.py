@@ -1,10 +1,9 @@
-"""Primera prueba de cuerpo completo: el robot sube y baja la base con los pies fijos.
+"""First whole-body test: the robot moves the base up and down with fixed feet.
 
-Es una simulación cinemática (sin gravedad). Un QP calcula las velocidades de la base
-y de las 24 articulaciones para mantener los pies, mover el torso y respetar los
-límites articulares.
+It is a kinematic simulation (without gravity). A QP computes the velocities of the base and
+of the 24 joints to keep the feet still, move the torso and respect the joint limits.
 
-Uso:
+Usage:
     python sim_wbc.py
 """
 
@@ -22,22 +21,22 @@ import pi_plus_pin as ppin
 import pi_plus_robot as ppr
 
 DT = 1.0 / 240.0
-K_FEET, K_TORSO, K_POST = 20.0, 8.0, 4.0     # ganancias de cada tarea
-W_FEET, W_TORSO, W_POST = 1000.0, 10.0, 0.0  # pesos del QP (postura apagada:
-                                             # penalizaba el movimiento de las piernas)
-DQ_MAX = 4.0                                   # limite de velocidad articular [rad/s]
+K_FEET, K_TORSO, K_POST = 20.0, 8.0, 4.0     # gains of each task
+W_FEET, W_TORSO, W_POST = 1000.0, 10.0, 0.0  # QP weights (posture off:
+                                             # it penalized the leg motion)
+DQ_MAX = 4.0                                   # joint velocity limit [rad/s]
 BIG = 1e6
 EPS = 1e-8
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Control de cuerpo completo del PI Plus")
+    ap = argparse.ArgumentParser(description="Whole-body control of the PI Plus")
     ap.add_argument("--headless", action="store_true")
     ap.add_argument("--steps", type=int, default=800)
-    ap.add_argument("--amp", type=float, default=0.05, help="amplitud vertical de la base (m)")
+    ap.add_argument("--amp", type=float, default=0.05, help="vertical amplitude of the base (m)")
     args = ap.parse_args()
 
-    # --- Modelo Pinocchio ---------------------------------------------------
+    # --- Pinocchio model ----------------------------------------------------
     model, data = ppin.build_model()
     ids = ppin.joint_ids(model)
     names = ppin.joint_names(model)
@@ -46,7 +45,7 @@ def main() -> None:
     feet_R = model.getFrameId("r_ankle_roll_link")
     base_f = model.getFrameId("base_link")
 
-    # --- PyBullet (solo visualizacion, sin gravedad) ------------------------
+    # --- PyBullet (display only, without gravity) ---------------------------
     cid = ppr.connect(gui=not args.headless)
     p.setGravity(0, 0, 0)
     ppr.setup_world(gravity=0.0)
@@ -54,7 +53,7 @@ def main() -> None:
     pb_index = {p.getJointInfo(robot, i)[1].decode(): i
                 for i in range(p.getNumJoints(robot))}
 
-    # --- Estado inicial (pose "de pie" del fabricante) ----------------------
+    # --- Initial state ("standing" pose of the manufacturer) ----------------
     qj = np.array([ppr.DEFAULT_ANGLES.get(n, 0.0) for n in names])
     base_pos = np.array([0.0, 0.0, ppr.START_HEIGHT])
     base_quat = np.array([0.0, 0.0, 0.0, 1.0])
@@ -63,10 +62,10 @@ def main() -> None:
     ppin.update_kinematics(model, data, q)
     p_L, R_L = ppin.frame_pose(data, feet_L)
     p_R, R_R = ppin.frame_pose(data, feet_R)
-    print(f"Pies (objetivo): L={p_L.round(3)}  R={p_R.round(3)}")
+    print(f"Feet (target): L={p_L.round(3)}  R={p_R.round(3)}")
     print(f"nv={model.nv}  joints={len(ids)}  base_ini z={base_pos[2]:.3f}")
 
-    # QP de caja (nv variables, sin igualdades)
+    # Box QP (nv variables, without equalities)
     qp = proxsuite.proxqp.dense.QP(model.nv, 0, 0, True)
     qp.settings.eps_abs = 1e-9
     qp.settings.eps_rel = 0.0
@@ -77,13 +76,13 @@ def main() -> None:
     n = args.steps
 
     def solve_and_step(k: int):
-        """Un paso: QP -> integra -> dibuja. Devuelve el error maximo de pies (m)."""
+        """One step: QP -> integrate -> draw. Returns the maximum feet error (m)."""
         nonlocal base_pos, base_quat, qj, worst_feet
 
         q = ppin.q_from_state(model, base_pos, base_quat, qj, ids)
         ppin.update_kinematics(model, data, q)
 
-        # T1: pies fijos (posicion + orientacion)
+        # T1: fixed feet (position + orientation)
         cur_L_p, cur_L_R = ppin.frame_pose(data, feet_L)
         cur_R_p, cur_R_R = ppin.frame_pose(data, feet_R)
         JL, JR = ppin.frame_jacobian(model, data, feet_L), ppin.frame_jacobian(model, data, feet_R)
@@ -94,18 +93,18 @@ def main() -> None:
         worst_feet = max(worst_feet, float(np.linalg.norm(e_feet[:3])),
                          float(np.linalg.norm(e_feet[6:9])))
 
-        # T2: base/torso a la pose deseada (jacobiano del frame base = [I6 | 0])
+        # T2: base/torso to the desired pose (Jacobian of the base frame = [I6 | 0])
         cur_bp, cur_bR = ppin.frame_pose(data, base_f)
         target = p_des0 + np.array([0.0, 0.0, -args.amp * (0.5 - 0.5 * math.cos(2 * math.pi * k / n))])
         JB = ppin.frame_jacobian(model, data, base_f)
         e_torso = np.r_[target - cur_bp, ppin.orientation_error(np.eye(3), cur_bR)]
         v_torso = K_TORSO * e_torso
 
-        # T3: postura (opcional; apagada por defecto)
+        # T3: posture (optional; off by default)
         Jpost = np.hstack([np.zeros((len(ids), 6)), np.eye(len(ids))])
         v_post = K_POST * (np.array([ppr.DEFAULT_ANGLES.get(nm, 0.0) for nm in names]) - qj)
 
-        # ------- QP ponderado -------
+        # ------- Weighted QP --------
         stack_J = [math.sqrt(W_FEET) * Jc, math.sqrt(W_TORSO) * JB]
         stack_v = [math.sqrt(W_FEET) * v_feet, math.sqrt(W_TORSO) * v_torso]
         if W_POST > 0:
@@ -116,7 +115,7 @@ def main() -> None:
         H = Jw.T @ Jw + EPS * np.eye(model.nv)
         g = -Jw.T @ vw
 
-        # limites: caja sobre las velocidades articulares (+ limites de posicion)
+        # limits: box on the joint velocities (+ position limits)
         dq_lo = np.maximum(-DQ_MAX, (q_min - qj) / DT)
         dq_hi = np.minimum(DQ_MAX, (q_max - qj) / DT)
         l_box = np.r_[np.full(6, -BIG), dq_lo]
@@ -126,7 +125,7 @@ def main() -> None:
         qp.solve()
         v = np.asarray(qp.results.x)
 
-        # integra y aplica a PyBullet
+        # integrate and apply to PyBullet
         base_pos, base_quat, qj = ppin.integrate(model, base_pos, base_quat, qj, v, DT)
         p.resetBasePositionAndOrientation(robot, base_pos, base_quat)
         for nm, theta in zip(names, qj):
@@ -138,20 +137,20 @@ def main() -> None:
         for k in range(n):
             solve_and_step(k)
             zs.append(base_pos[2])
-        print(f"Headless OK ({n} pasos). Error maximo de pies: {worst_feet * 1000:.1f} mm")
+        print(f"Headless OK ({n} steps). Maximum feet error: {worst_feet * 1000:.1f} mm")
         print(f"Base z: {min(zs):.3f} .. {max(zs):.3f}  "
-              f"(amplitud {(max(zs) - min(zs)) * 1000:.0f} mm)")
+              f"(amplitude {(max(zs) - min(zs)) * 1000:.0f} mm)")
         p.disconnect()
         return
 
     p.resetDebugVisualizerCamera(1.2, 45, -15, [0, 0, 0.3])
     p.configureDebugVisualizer(p.COV_ENABLE_RENDERING, 1)
-    print("Moviendo la base (sentadilla) con los pies fijos. Ctrl+C para salir.\n")
+    print("Moving the base (squat) with fixed feet. Ctrl+C to exit.\n")
     try:
         for k in range(n * 10):
             solve_and_step(k % n)
             if k % 240 == 0:
-                print(f"  error pies: {worst_feet * 1000:5.1f} mm   base z={base_pos[2]:.3f}")
+                print(f"  feet error: {worst_feet * 1000:5.1f} mm   base z={base_pos[2]:.3f}")
             time.sleep(DT)
     except KeyboardInterrupt:
         pass

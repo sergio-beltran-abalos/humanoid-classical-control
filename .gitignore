@@ -2,14 +2,14 @@ __pycache__/
 *.pyc
 .vscode/
 
-# modelos que se bajan con descargar_modelos.py
+# models downloaded with descargar_modelos.py
 /atom01/urdf/
 /atom01/meshes/
 /pi_plus/robot_urdf/
 /hi/robot_urdf/
 /hi/modelo/
 
-# salidas de los scripts
+# script outputs
 /atom01/resultados/
 /h1_2/*/resultados/
 /hi/resultados/

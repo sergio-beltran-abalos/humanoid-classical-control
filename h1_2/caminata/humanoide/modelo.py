@@ -1,16 +1,15 @@
 """
-Clase Pin: cinemática del humanoide con base flotante usando Pinocchio.
+Pin class: kinematics of the floating-base humanoid with Pinocchio.
 
-Basada en la clase Pin del notebook 06b-5 (Laikago). Diferencias:
-- Se añaden los marcos de la planta de cada pie ("left_sole", "right_sole").
-- Las articulaciones del H1-2 son revolute (nq = nv = 1 cada una), así que
-  q tiene 7 + 27 = 34 coordenadas y la velocidad 6 + 27 = 33.
+Based on the Pin class of notebook 06b-5 (Laikago). Differences:
+- The frames of both soles are added ("left_sole", "right_sole").
+- All H1-2 joints are revolute (nq = nv = 1 each), so q has 7 + 27 = 34 coordinates and the
+  velocity 6 + 27 = 33.
 
-Convención de velocidades (igual que en clase):
-    dq = [v_b (3, mundo); w_b (3, mundo); dqa (27, orden de PyBullet)]
-donde v_b es la velocidad del origen de la pelvis (base flotante). Pinocchio usa internamente las
-velocidades de la base en el marco local, por eso los jacobianos se multiplican
-por la matriz S (nv x nv).
+Velocity convention (same as in class):
+    dq = [v_b (3, world); w_b (3, world); dqa (27, PyBullet order)]
+where v_b is the velocity of the pelvis origin (floating base). Pinocchio uses the base
+velocities in the local frame, so the Jacobians are multiplied by the matrix S (nv x nv).
 """
 import numpy as np
 import pinocchio as pin
@@ -24,7 +23,7 @@ class Pin:
     def __init__(self, motor_names, urdf_path=URDF_PATH):
         self.model = pin.buildModelFromUrdf(urdf_path, pin.JointModelFreeFlyer())
 
-        # Marcos de la planta de los pies (fijos al eslabón del tobillo)
+        # Frames of the soles (fixed to the ankle link)
         for pie, link in FOOT_LINKS.items():
             fid = self.model.getFrameId(link)
             parent_joint = self.model.frames[fid].parentJoint
@@ -32,8 +31,8 @@ class Pin:
             self.model.addFrame(pin.Frame(SOLE_FRAMES[pie], parent_joint, fid,
                                           placement, pin.FrameType.OP_FRAME))
 
-        # Marcos de la palma: centro de la cara interior de cada muñeca (la que toca
-        # la caja en el agarre bimanual)
+        # Palm frames: center of the inner face of each wrist (the one that touches the box
+        # in the two-hand grasp)
         for lado, link in PALM_LINKS.items():
             fid = self.model.getFrameId(link)
             parent_joint = self.model.frames[fid].parentJoint
@@ -46,12 +45,12 @@ class Pin:
         self.nq, self.nv = self.model.nq, self.model.nv
         self.motor_names = list(motor_names)
         self.mass = pin.computeTotalMass(self.model)
-        self.masa_carga = 0.0                   # caja sujetada (ver poner_carga)
+        self.masa_carga = 0.0                   # held box (see poner_carga)
 
-        # Correspondencia motores de PyBullet -> índices de Pinocchio
+        # Mapping from PyBullet motors to Pinocchio indices
         jids = [self.model.getJointId(n) for n in self.motor_names]
         if any(j >= self.model.njoints for j in jids):
-            raise ValueError("Hay articulaciones de PyBullet que no existen en Pinocchio")
+            raise ValueError("Some PyBullet joints do not exist in Pinocchio")
         self.pin_q_indices = np.array([self.model.idx_qs[j] for j in jids], dtype=int)
         self.pin_v_indices = np.array([self.model.idx_vs[j] for j in jids], dtype=int)
         self.base_frame_id = self.model.getFrameId(BASE_FRAME)
@@ -60,14 +59,14 @@ class Pin:
         self.qa = np.zeros(len(self.motor_names))
         self.S = np.eye(self.nv)
 
-    # ------------------------------------------------------------- carga (caja)
+    # ------------------------------------------------------------- load (box)
     def poner_carga(self, masa, pos_caja, R_caja, dims):
         """
-        Agrega una caja sujetada con las dos manos al modelo: la mitad de su inercia se
-        suma a cada palma (eslabón wrist_roll; cuerpo rígido unido a la mano). Así el CoM y J_com del
-        modelo incluyen la carga y la tarea del CoM compensa su peso.
-          masa [kg], pos_caja (3,) y R_caja (3x3) en el mundo, dims = (a, b, c) [m].
-        Usa la configuración actual (llamar después de update()).
+        Add a box held with both hands to the model: half of its inertia is added to each palm
+        (wrist_roll link; rigid body attached to the hand). The CoM and J_com of the model then
+        include the load and the CoM task compensates its weight.
+          masa [kg], pos_caja (3,) and R_caja (3x3) in the world, dims = (a, b, c) [m].
+        Uses the current configuration (call it after update()).
         """
         if self._inercias_originales is None:
             self._inercias_originales = {}
@@ -77,7 +76,7 @@ class Pin:
         for link in PALM_LINKS.values():
             jid = self.model.frames[self.model.getFrameId(link)].parentJoint
             self._inercias_originales.setdefault(jid, self.model.inertias[jid].copy())
-            M_local = self.data.oMi[jid].inverse() * M_caja        # caja en el marco del joint
+            M_local = self.data.oMi[jid].inverse() * M_caja        # box in the joint frame
             I_local = M_local.rotation @ (0.5 * I_caja) @ M_local.rotation.T
             self.model.inertias[jid] = (self.model.inertias[jid]
                                         + pin.Inertia(0.5 * masa, M_local.translation, I_local))
@@ -86,7 +85,7 @@ class Pin:
 
     # ------------------------------------------------------------------
     def q_pin(self, xb, quat_b, qa):
-        """Configuración de Pinocchio a partir de la base (pos, quat xyzw) y qa."""
+        """Pinocchio configuration from the base (pos, quat xyzw) and qa."""
         q = pin.neutral(self.model)
         q[:3] = xb
         q[3:7] = np.asarray(quat_b) / np.linalg.norm(quat_b)
@@ -94,11 +93,11 @@ class Pin:
         return q
 
     def v_pin(self, vb, wb, dqa):
-        """Velocidad de Pinocchio a partir de la convención dq de clase."""
+        """Pinocchio velocity from the class dq convention."""
         return self.S @ np.r_[vb, wb, dqa]
 
     def update(self, xb, quat_b, qa):
-        """Actualiza cinemática, jacobianos y CoM para la configuración medida."""
+        """Update kinematics, Jacobians and CoM for the measured configuration."""
         self.qa = np.asarray(qa, dtype=float).copy()
         self.q = self.q_pin(xb, quat_b, qa)
         pin.forwardKinematics(self.model, self.data, self.q)
@@ -107,7 +106,7 @@ class Pin:
         self.x_com = pin.centerOfMass(self.model, self.data, self.q).copy()
         J_com_nativo = pin.jacobianCenterOfMass(self.model, self.data, self.q).copy()
 
-        # S: dq de clase -> v de Pinocchio  (v_local = R^T v_mundo en la base)
+        # S: class dq -> Pinocchio v  (v_local = R^T v_world at the base)
         R_wb = self.data.oMf[self.base_frame_id].rotation
         self.S = np.zeros((self.nv, self.nv))
         self.S[:3, :3] = R_wb.T
@@ -117,20 +116,20 @@ class Pin:
 
     def integrate(self, dq, dt):
         """
-        Integra la configuración completa (base + articulaciones) con dq (convención
-        de clase) durante dt, como en la simulación cinemática del notebook 06b-2.
+        Integrate the full configuration (base + joints) with dq (class convention) during
+        dt, as in the kinematic simulation of notebook 06b-2.
         """
         q = pin.integrate(self.model, self.q, self.S @ np.asarray(dq) * dt)
         self.update(q[:3], q[3:7], q[self.pin_q_indices])
 
     # ------------------------------------------------------------------
     def pose(self, frame):
-        """(posición, rotación 3x3) del marco respecto del mundo."""
+        """(position, 3x3 rotation) of the frame with respect to the world."""
         M = self.data.oMf[self.model.getFrameId(frame)]
         return M.translation.copy(), M.rotation.copy()
 
     def jacobian(self, frame):
-        """Jacobiano geométrico 6 x nv [lineal; angular] en ejes del mundo (convención dq)."""
+        """Geometric Jacobian 6 x nv [linear; angular] in world axes (dq convention)."""
         J = pin.getFrameJacobian(self.model, self.data, self.model.getFrameId(frame),
                                  pin.ReferenceFrame.LOCAL_WORLD_ALIGNED)
         return J @ self.S
@@ -141,36 +140,35 @@ class Pin:
 
     def momento_angular(self):
         """
-        Matriz de momento angular centroidal A_L (3 x nv, convención dq de clase):
-        L = A_L dq es el momento angular de todo el robot alrededor de su CoM, en ejes
-        del mundo (filas angulares de la matriz centroidal A_g de Pinocchio, "resolved
-        momentum control" de Kajita). Las piernas del H1-2 son el 46 % de la masa: al
-        moverse la pierna libre genera momento angular y el CoP real se aleja del ZMP
-        del LIP (que supone L = 0).
+        Centroidal angular momentum matrix A_L (3 x nv, class dq convention):
+        L = A_L dq is the angular momentum of the whole robot about its CoM, in world axes
+        (angular rows of Pinocchio's centroidal matrix A_g, Kajita's "resolved momentum
+        control"). The legs are 46 % of the H1-2 mass: when the swing leg moves it creates
+        angular momentum and the real CoP moves away from the LIP ZMP (which assumes L = 0).
         """
         Ag = pin.computeCentroidalMap(self.model, self.data, self.q)
         return Ag[3:6, :] @ self.S
 
     def feet(self):
-        """Poses de las plantas: {"L": (pos, R), "R": (pos, R)}."""
+        """Sole poses: {"L": (pos, R), "R": (pos, R)}."""
         return {pie: self.pose(f) for pie, f in SOLE_FRAMES.items()}
 
     def support_polygon(self, pies=("L", "R")):
-        """Polígono de soporte (envolvente convexa xy) de los pies indicados."""
+        """Support polygon (convex hull in xy) of the given feet."""
         pts = np.vstack([rectangulo_pie(*self.pose(SOLE_FRAMES[pie])) for pie in pies])
         return envolvente_convexa(pts)
 
 
 # ----------------------------------------------------------------------
 def rectangulo_pie(pos, R):
-    """Esquinas (4x2) de la planta en el plano xy del mundo."""
+    """Corners (4x2) of the sole in the world xy plane."""
     esquinas = np.array([[FOOT_X[0], FOOT_Y[0], 0], [FOOT_X[1], FOOT_Y[0], 0],
                          [FOOT_X[1], FOOT_Y[1], 0], [FOOT_X[0], FOOT_Y[1], 0]])
     return (np.asarray(pos) + esquinas @ np.asarray(R).T)[:, :2]
 
 
 def envolvente_convexa(pts):
-    """Envolvente convexa 2D (cadena monótona), vértices en sentido antihorario."""
+    """2D convex hull (monotone chain), counterclockwise vertices."""
     pts = sorted(map(tuple, np.asarray(pts)))
     def cruz(o, a, b):
         return (a[0]-o[0])*(b[1]-o[1]) - (a[1]-o[1])*(b[0]-o[0])
@@ -188,8 +186,8 @@ def envolvente_convexa(pts):
 
 def margen_en_poligono(punto_xy, poligono):
     """
-    Distancia con signo del punto al borde del polígono convexo (antihorario):
-    positiva = dentro (margen de estabilidad estática), negativa = fuera.
+    Signed distance from the point to the edge of the convex polygon (counterclockwise):
+    positive = inside (static stability margin), negative = outside.
     """
     d = np.inf
     for i in range(len(poligono)):

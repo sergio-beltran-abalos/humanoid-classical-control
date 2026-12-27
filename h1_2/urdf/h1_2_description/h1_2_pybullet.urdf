@@ -1,5 +1,5 @@
 <robot name="h1_2">
-  <!-- Copia de h1_2_handless.urdf (Unitree) para PyBullet: (1) cada <material> tiene nombre, que PyBullet exige; (2) logo/imu/camera/lidar tienen inercia de 1 g (sin ella PyBullet les pone 1 kg). -->
+  <!-- Copy of h1_2_handless.urdf (Unitree) for PyBullet: (1) every <material> has a name, required by PyBullet; (2) logo/imu/camera/lidar have an inertia of 1 g (without it PyBullet gives them 1 kg). -->
 
   <mujoco>
     <compiler meshdir="meshes" discardvisual="false"/>

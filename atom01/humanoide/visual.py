@@ -1,14 +1,14 @@
 """
-Ayudas visuales en PyBullet: texto en pantalla, marcadores y trazas.
+Visual aids in PyBullet: on-screen text, markers and traces.
 
-Convención de colores (igual en PyBullet y en las gráficas):
-    rojo      CoM medido (esfera en el piso = proyección, línea vertical = altura)
-    verde     CoM deseado (referencia de la tarea)
-    amarillo  CoP medido con las fuerzas de contacto (clase 07, medidas de balance)
-    azul      polígono de soporte
-    naranja   trayectoria de las manos
+Color convention (same in PyBullet and in the plots):
+    red       measured CoM (sphere on the ground = projection, vertical line = height)
+    green     desired CoM (task reference)
+    yellow    CoP measured with the contact forces (class 07, balance measures)
+    blue      support polygon
+    orange    hand trajectories
 
-Nota: la fuente de PyBullet no tiene tildes ni "ñ"; los textos van sin acentos.
+Note: the PyBullet font has no accented characters, so they are removed from the texts.
 """
 import numpy as np
 import pybullet as p
@@ -29,23 +29,23 @@ def _sin_tildes(texto):
 
 class Overlay:
     """
-    Texto fijo en pantalla + marcadores de CoM, CoM deseado y CoP + trazas.
+    Fixed on-screen text + markers of CoM, desired CoM and CoP + traces.
 
-    El texto se ancla a la cámara: cada fila se coloca en una fracción (u, v) de la
-    pantalla (u: 0 izquierda -> 1 derecha, v: 0 arriba -> 1 abajo). Si el usuario mueve
-    la cámara, `refrescar()` vuelve a colocar las filas en su sitio.
+    The text is anchored to the camera: each row is placed at a fraction (u, v) of the
+    screen (u: 0 left -> 1 right, v: 0 top -> 1 bottom). If the user moves the camera,
+    `refrescar()` puts the rows back in place.
     """
 
-    U0, V0, DV = 0.015, 0.04, 0.036       # esquina superior izquierda y separación entre filas
+    U0, V0, DV = 0.015, 0.04, 0.036       # upper left corner and row spacing
 
-    LEYENDA = ("Rojo: CoM medido (proyeccion)   Verde: CoM deseado   "
-               "Amarillo: CoP (fuerzas de contacto)   Azul: poligono de soporte   "
-               "Naranja: manos")
+    LEYENDA = ("Red: measured CoM (projection)   Green: desired CoM   "
+               "Yellow: CoP (contact forces)   Blue: support polygon   "
+               "Orange: hands")
 
     def __init__(self, client, activo=True, leyenda=None):
         self.c = client
         self.activo = activo
-        self.filas = {}                   # fila -> [id, texto, color, size, (u, v)]
+        self.filas = {}                   # row -> [id, text, color, size, (u, v)]
         self.trazas = {}
         self._ultimo_punto = {}
         self._camara = None
@@ -64,15 +64,15 @@ class Overlay:
         self.linea_com = -1
         self.leyenda()
 
-    # ------------------------------------------------------------ texto
+    # ------------------------------------------------------------ text
     def _pantalla_a_mundo(self, u, v, prof=0.9):
-        """Punto 3D que se ve en la fracción (u, v) de la pantalla, a prof*dist de la cámara."""
+        """3D point seen at the fraction (u, v) of the screen, at prof*dist from the camera."""
         cam = p.getDebugVisualizerCamera(physicsClientId=self.c)
         H, V, fwd = np.array(cam[6]), np.array(cam[7]), np.array(cam[5])
         dist, objetivo = cam[10], np.array(cam[11])
         fwd = fwd / np.linalg.norm(fwd)
         pos_cam = objetivo - dist * fwd
-        lejano = 10000.0                  # H y V vienen escalados al plano lejano del visor
+        lejano = 10000.0                  # H and V come scaled to the far plane of the viewer
         return pos_cam + (prof * dist / lejano) * (lejano * fwd + (u - 0.5) * H + (0.5 - v) * V)
 
     def _dibujar(self, fila):
@@ -83,7 +83,7 @@ class Overlay:
                                   physicsClientId=self.c)
 
     def texto(self, fila, contenido, color=NEGRO, size=1.2, uv=None):
-        """Escribe/actualiza una fila de texto (0 = título, arriba a la izquierda)."""
+        """Write/update a text row (0 = title, upper left)."""
         if not self.activo:
             return
         uv = uv or (self.U0, self.V0 + self.DV * fila)
@@ -97,7 +97,7 @@ class Overlay:
                    uv=(self.U0, self.V0 + self.DV * 6.3))
 
     def refrescar(self):
-        """Recoloca el texto si la cámara cambió (llamar de vez en cuando)."""
+        """Reposition the text if the camera changed (call it from time to time)."""
         if not self.activo:
             return
         cam = p.getDebugVisualizerCamera(physicsClientId=self.c)
@@ -108,7 +108,7 @@ class Overlay:
             for fila in self.filas:
                 self._dibujar(fila)
 
-    # ------------------------------------------------------------ marcadores
+    # ------------------------------------------------------------ markers
     def marcadores(self, com, com_des=None, cop=None):
         if not self.activo:
             return
@@ -123,7 +123,7 @@ class Overlay:
                                             physicsClientId=self.c)
 
     def punto(self, nombre, pos_xy, color, r=0.012, z=0.007):
-        """Esfera de color en el piso (ej. ZMP planificado). Se crea la primera vez."""
+        """Colored sphere on the ground (e.g. planned ZMP). Created the first time."""
         if not self.activo:
             return
         if not hasattr(self, "_esferas"):
@@ -137,7 +137,7 @@ class Overlay:
                                           [0, 0, 0, 1], physicsClientId=self.c)
 
     def linea(self, nombre, puntos, color, z=0.004, ancho=2):
-        """Polilínea en el piso que se reemplaza en cada llamada (ej. predicción del MPC)."""
+        """Polyline on the ground, replaced in each call (e.g. MPC prediction)."""
         if not self.activo:
             return
         if not hasattr(self, "_lineas"):
@@ -154,7 +154,7 @@ class Overlay:
         self._lineas[nombre] = ids
 
     def huella(self, nombre, esquinas_xy, color, z=0.003, ancho=2):
-        """Rectángulo en el piso (ej. pisada planificada). Se reemplaza si ya existe."""
+        """Rectangle on the ground (e.g. planned footstep). Replaced if it already exists."""
         if not self.activo:
             return
         ids = self.huellas.get(nombre, [-1] * 4)
@@ -170,7 +170,7 @@ class Overlay:
             p.removeUserDebugItem(i, physicsClientId=self.c)
 
     def traza(self, nombre, punto, color, min_dist=0.005, ancho=2):
-        """Dibuja la trayectoria de un punto (segmentos persistentes)."""
+        """Draw the trajectory of a point (persistent segments)."""
         if not self.activo:
             return
         punto = np.asarray(punto, float)
@@ -184,7 +184,7 @@ class Overlay:
 
 def capturar(client, objetivo=(0, 0, 0.45), distancia=1.45, yaw=-130, pitch=-15, ancho=360,
              alto=300, gui=False):
-    """Imagen RGB de la escena (para la figura de capturas)."""
+    """RGB image of the scene (for the snapshot figure)."""
     V = p.computeViewMatrixFromYawPitchRoll(list(objetivo), distancia, yaw, pitch, 0, 2)
     P = p.computeProjectionMatrixFOV(50, ancho / alto, 0.05, 10)
     renderer = p.ER_BULLET_HARDWARE_OPENGL if gui else p.ER_TINY_RENDERER

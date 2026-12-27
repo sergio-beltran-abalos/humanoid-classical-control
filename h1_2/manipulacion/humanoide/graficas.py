@@ -1,18 +1,18 @@
 """
-Gráficas de resultados con las métricas usadas en clase.
+Result plots with the metrics used in class.
 
-Métricas (nombres como en el notebook 06b-5 y las notas de las clases 06 y 07):
-  error_CoM_xy   ||x_cm,xy - x_cm,xy,d||                      tarea CoM
-  error_soporte  máximo error de posición de los pies de apoyo  tarea de soporte
-  w_<tarea>      holgura óptima del HQP (incumplimiento de cada tarea; 0 = cumplida)
-  lock_max       ||J_i dq - (de_i - w_i*)||: verificación de que dq respeta los
-                 óptimos de los niveles superiores
-  margen_CoM     distancia del CoM proyectado al borde del polígono de soporte
-                 (> 0 dentro): criterio de balance estático
-  margen_CoP     igual para el CoP medido con las fuerzas de contacto (clase 07):
-                 si el CoP llega al borde, el pie empieza a rotar
-  roll, pitch    orientación de la base
-  joint_margin   mínima distancia a un límite articular; q_*_viol = violaciones
+Metrics (names as in notebook 06b-5 and the notes of classes 06 and 07):
+  error_CoM_xy   ||x_cm,xy - x_cm,xy,d||                      CoM task
+  error_soporte  maximum position error of the stance feet      support task
+  w_<task>       optimal HQP slack (how far each task is from its goal; 0 = achieved)
+  lock_max       ||J_i dq - (de_i - w_i*)||: check that dq respects the optima of the
+                 higher levels
+  margen_CoM     distance from the projected CoM to the edge of the support polygon
+                 (> 0 inside): static balance criterion
+  margen_CoP     same for the CoP measured with the contact forces (class 07):
+                 if the CoP reaches the edge, the foot starts to rotate
+  roll, pitch    base orientation
+  joint_margin   minimum distance to a joint limit; q_*_viol = violations
 """
 
 import os
@@ -43,7 +43,7 @@ def preparar_matplotlib(mostrar):
 
 
 def sombrear_fases(ax, t, fases, etiquetas=False, descripciones=None):
-    """Sombras alternadas por fase y (opcional) el número de fase arriba."""
+    """Alternating shading per phase and (optional) the phase number on top."""
     cambios = [0] + [i for i in range(1, len(t)) if fases[i] != fases[i - 1]] + [len(t) - 1]
     for j in range(len(cambios) - 1):
         a, b = t[cambios[j]], t[cambios[j + 1]]
@@ -64,14 +64,14 @@ def sombrear_fases(ax, t, fases, etiquetas=False, descripciones=None):
 
 
 def filtrar(x, ventana=15):
-    """Media móvil centrada, solo para dibujar. Las métricas usan la señal sin filtrar."""
+    """Centered moving average, only for drawing. The metrics use the unfiltered signal."""
     x = np.asarray(x, float)
     era_vector = x.ndim == 1
     if era_vector:
         x = x[:, None]
     k = np.ones(ventana) / ventana
     izq, der = ventana // 2, ventana - 1 - ventana // 2
-    # En los extremos se repite el valor del borde. Donde no hay contacto queda el hueco.
+    # The edge value is repeated at both ends. Without contact there is a gap.
     out = np.column_stack(
         [np.convolve(np.pad(c, (izq, der), mode="edge"), k, mode="valid") for c in x.T]
     )
@@ -90,13 +90,13 @@ def guardar(fig, carpeta, nombre):
     return ruta
 
 
-# Apoyo: 0 = doble, 1 = simple sobre el pie izquierdo, 2 = simple sobre el pie derecho
+# Support: 0 = double, 1 = single on the left foot, 2 = single on the right foot
 COLOR_APOYO = {1: "#e4d4f4", 2: "#cfeff4"}
-NOMBRE_APOYO = {0: "doble apoyo", 1: "apoyo simple (pie izq.)", 2: "apoyo simple (pie der.)"}
+NOMBRE_APOYO = {0: "double support", 1: "single support (left foot)", 2: "single support (right foot)"}
 
 
 def sombrear_apoyo(ax, t, apoyo, etiquetas=False):
-    """Sombrea los intervalos de apoyo simple; opcionalmente escribe 'paso k' arriba."""
+    """Shade the single support intervals; optionally write 'step k' on top."""
     apoyo = np.asarray(apoyo)
     cambios = [0] + [i for i in range(1, len(t)) if apoyo[i] != apoyo[i - 1]] + [len(t) - 1]
     k = 0
@@ -109,7 +109,7 @@ def sombrear_apoyo(ax, t, apoyo, etiquetas=False):
                 ax.text(
                     (a + b) / 2,
                     1.02,
-                    f"paso {k}",
+                    f"step {k}",
                     transform=ax.get_xaxis_transform(),
                     ha="center",
                     va="bottom",
@@ -120,13 +120,12 @@ def sombrear_apoyo(ax, t, apoyo, etiquetas=False):
 
 def zmp_lip(t, com, ventana=15, g=9.81):
     """
-    ZMP estimado con el modelo de la clase 07 (dinámica centroidal sin variación del
-    momento angular):  p_zmp = x_cm - z_cm / (z_cm'' + g) * x_cm''   (para x e y).
-    La aceleración se obtiene derivando dos veces el CoM medido (filtrado).
-    Es un diagnóstico del modelo reducido, no un ZMP medido directamente.
-    Ignora variación de momento angular y otros contactos externos; la doble
-    derivación y los bordes del filtro pueden dominar el resultado. No usar
-    esta curva aislada como criterio de estabilidad ni de aceptación.
+    ZMP estimated with the class 07 model (centroidal dynamics with constant angular
+    momentum):  p_zmp = x_cm - z_cm / (z_cm'' + g) * x_cm''   (for x and y).
+    The acceleration is the second derivative of the measured CoM (filtered).
+    It is a diagnostic of the reduced model, not a directly measured ZMP: it ignores changes of
+    angular momentum and other external contacts, and the double derivative and the filter edges
+    can dominate the result. It should not be used alone as a stability criterion.
     """
     com = np.asarray(com, float)
     dt = np.gradient(t)

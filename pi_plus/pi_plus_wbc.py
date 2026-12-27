@@ -1,8 +1,8 @@
-"""Control cinemático de cuerpo completo con un QP ponderado (ProxQP).
+"""Kinematic whole-body control with a weighted QP (ProxQP).
 
-Tareas, con prioridad dada por los pesos:
-    pies (posición y orientación), torso, CoM (x, y) y postura de brazos y cabeza
-con límites de posición y velocidad articular.
+Tasks, with the priority given by the weights:
+    feet (position and orientation), torso, CoM (x, y) and arm and head posture
+with joint position and velocity limits.
 """
 
 from __future__ import annotations
@@ -38,11 +38,11 @@ class WholeBodyController:
         self.v_base_ang_max = v_base_ang_max
         self.eps = eps
         self.qp = proxsuite.proxqp.dense.QP(model.nv, 0, 0, True)
-        # Tolerancia baja: el QP es pequeño (30x30) y mal condicionado.
+        # Low tolerance: the QP is small (30x30) and ill-conditioned.
         self.qp.settings.eps_abs = 1e-12
         self.qp.settings.eps_rel = 0.0
         self.qp.settings.verbose = False
-        # Límite de iteraciones, por si el QP no converge.
+        # Iteration limit, in case the QP does not converge.
         for _attr, _val in (("max_iter", 200), ("max_iter_in", 200),
                             ("max_iter_out", 200)):
             if hasattr(self.qp.settings, _attr):
@@ -50,20 +50,20 @@ class WholeBodyController:
 
     def solve(self, q, p_feet, R_feet, p_base, R_base, posture=None,
               com=None, base_mask=None) -> np.ndarray:
-        """Devuelve v = [base_linvel(3), base_angvel(3), dq(24)].
+        """Return v = [base_linvel(3), base_angvel(3), dq(24)].
 
-        posture:   (q_target, mask, w_post) — tarea opcional que lleva ciertos
-                   joints (mask=True) hacia q_target. Util para el swing de brazos.
-        com:       (com_ref, w_com, k_com) — tarea opcional que lleva el CoM (solo
-                   x,y) hacia com_ref. Es el balance LIPM/ZMP.
-        base_mask: vector booleano de 6 para elegir que filas de la tarea de base
-                   usar (x,y,z,rot). Con el CoM activo conviene desactivar x,y
-                   (los define el CoM) y dejar z + orientacion.
+        posture:   (q_target, mask, w_post), optional task that takes some joints
+                   (mask=True) to q_target. Useful for the arm swing.
+        com:       (com_ref, w_com, k_com), optional task that takes the CoM (only
+                   x,y) to com_ref. It is the LIPM/ZMP balance.
+        base_mask: boolean vector of 6 to choose which rows of the base task are
+                   used (x,y,z,rot). With the CoM task active, x,y should be off
+                   (the CoM sets them), keeping z + orientation.
         """
         model, data = self.model, self.data
         ppin.update_kinematics(model, data, q)
 
-        # --- T1: pies ---
+        # --- T1: feet ---
         JL = ppin.frame_jacobian(model, data, self.fL)
         JR = ppin.frame_jacobian(model, data, self.fR)
         Jc = np.vstack([JL, JR])
@@ -73,7 +73,7 @@ class WholeBodyController:
                        p_feet[1] - pR, ppin.orientation_error(R_feet[1], RR)]
         v_feet = self.k_feet * e_feet
 
-        # --- T2: base/torso (opcionalmente enmascarada) ---
+        # --- T2: base/torso (optionally masked) ---
         pB, RB = ppin.frame_pose(data, self.fB)
         JB = ppin.frame_jacobian(model, data, self.fB)
         e_base = np.r_[p_base - pB, ppin.orientation_error(R_base, RB)]
@@ -83,11 +83,11 @@ class WholeBodyController:
             e_base = e_base[rows_b]
         v_base = self.k_torso * e_base
 
-        # --- QP ponderado ---
+        # --- Weighted QP ---
         stack_J = [math.sqrt(self.w_feet) * Jc, math.sqrt(self.w_torso) * JB]
         stack_v = [math.sqrt(self.w_feet) * v_feet, math.sqrt(self.w_torso) * v_base]
 
-        # --- T3 (opcional): CoM (x,y) ---
+        # --- T3 (optional): CoM (x,y) ---
         if com is not None:
             com_ref, w_com, k_com = com
             p_com = ppin.com_position(model, data, q)
@@ -115,21 +115,21 @@ class WholeBodyController:
         qj = ppin.qj_from_q(model, q, self.ids)
         dq_lo = np.maximum(-self.dq_max, (self.q_min - qj) / self.dt)
         dq_hi = np.minimum(self.dq_max, (self.q_max - qj) / self.dt)
-        # Si la articulación está fuera de rango, evita que el límite inferior supere al superior.
+        # If the joint is out of range, keep the lower bound from exceeding the upper one.
         dq_hi = np.maximum(dq_hi, dq_lo)
-        # La base también se limita; si no, las direcciones sin tarea dejan mal condicionado el QP.
+        # The base is also limited; otherwise the directions without a task make the QP ill-conditioned.
         l_box = np.r_[-self.v_base_max * np.ones(3),
                       -self.v_base_ang_max * np.ones(3), dq_lo]
         u_box = np.r_[self.v_base_max * np.ones(3),
                       self.v_base_ang_max * np.ones(3), dq_hi]
 
-        # Si hay NaN o Inf, no se resuelve y se devuelve velocidad cero.
+        # If there are NaN or Inf values, nothing is solved and the velocity returned is zero.
         if not (np.isfinite(H).all() and np.isfinite(g).all()):
             return np.zeros(model.nv)
 
         self.qp.init(H, g, None, None, None, None, None, l_box, u_box)
         self.qp.solve()
-        # .copy(): results.x apunta a memoria interna de ProxQP que se reescribe
-        # en el siguiente solve.
+        # .copy(): results.x points to internal ProxQP memory that is overwritten
+        # in the next solve.
         v = np.array(self.qp.results.x)
         return v if np.isfinite(v).all() else np.zeros(model.nv)

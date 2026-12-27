@@ -1,38 +1,38 @@
 # =============================================================================
-# Proyecto humanoide Hi - Parte 4: control dinámico de cuerpo completo, control de fuerza
-# y control adaptativo (sílabo 6.2, 6.3, 6.4.4, 6.5.5, 6.10; notas de clase 06 sección 5 y 07 sección 1.3)
+# Hi humanoid - Part 4: whole-body dynamic control, force control and adaptive control
+# (syllabus 6.2, 6.3, 6.4.4, 6.5.5, 6.10; class notes 06 section 5 and 07 section 1.3)
 #
-# Desde aquí los motores reciben torques (en las partes 2 y 3 recibían posiciones).
-# Cuatro pruebas, cada una con el robot de pie:
-#   a) Control híbrido fuerza/posición: la mano derecha empuja una pared con 20 N y, sin dejar
-#      de empujar, sube 8 cm por la pared. La fuerza se mide con los contactos de PyBullet.
-#   b) Control de impedancia: alguien empuja la mano hacia abajo con 10 N; la mano cede como un
-#      resorte (desplazamiento F/K) y vuelve al soltarla. Primero blanda (K = 150 N/m), luego rígida.
-#   c) Empujones al cuerpo: con la restricción del CdP (centro de presión) dentro de los pies el
-#      robot resiste; sin ella, el QP pide momentos que el piso no puede dar y el pie se voltea.
-#   d) Caja de masa desconocida: el robot la levanta sin conocer su masa; un control adaptativo
-#      estima la masa y corrige la caída de las manos; la masa también se identifica por mínimos
-#      cuadrados con las fuerzas medidas en los pies.
-# Marcadores: cada objetivo gris/rojo se pone verde cuando se cumple (medido en la simulación).
+# From here the motors receive torques (in parts 2 and 3 they received positions).
+# Four tests, all with the robot standing:
+#   a) Hybrid force/position control: the right hand pushes a wall with 20 N and, while pushing, moves
+#      8 cm up along the wall. The force is measured with the PyBullet contacts.
+#   b) Impedance control: the hand is pushed down with 10 N; it yields like a spring (displacement
+#      F/K) and returns when released. First soft (K = 150 N/m), then stiff.
+#   c) Pushes on the body: with the CoP (center of pressure) constrained inside the feet the robot
+#      resists; without it, the QP asks for moments that the ground cannot give and the foot tips over.
+#   d) Box of unknown mass: the robot lifts it without knowing its mass; an adaptive control estimates
+#      the mass and corrects the drop of the hands; the mass is also identified by least squares with
+#      the forces measured at the feet.
+# Markers: each gray/red target turns green when reached (measured in the simulation).
 #
-# Control (notas 06, sección 5: redundancia a nivel dinámico), a 500 Hz:
-#   dinámica de base flotante      M(q) dv + h(q, v) = S^T tau + sum J_i^T w_i
-#   QP ponderado sobre x = [dv, tau, w_pies, (f_mano)] con restricciones físicas:
-#     - ecuación de la dinámica (las 6 filas de la base no tienen motor: solo las mueven las fuerzas de contacto)
-#     - pies fijos: J_pie dv + dJ_pie v = 0
-#     - pirámide de fricción |f_x|, |f_y| <= mu f_z, f_z >= 0          (notas 07, sección 1.3)
-#     - CdP dentro de cada pie |m_x| <= (W/2) f_z, |m_y| <= (L/2) f_z  (notas 07, sección 2.1)
-#     - límites de torque, de velocidad y de posición articular
-#   tareas de aceleración (PD):  J dv = a_d + Kd (v_d - v) + Kp (x_d - x) - dJ v,  con pesos
-#   (CdM 100 > mano 30 > pelvis 10 > postura 0.02): la prioridad la dan los pesos (notas 06, 5.1).
-#   Los torques salen del mismo QP y van directo a los motores (PyBullet en modo TORQUE_CONTROL).
+# Control (notes 06, section 5: redundancy at the dynamic level), at 500 Hz:
+#   floating-base dynamics         M(q) dv + h(q, v) = S^T tau + sum J_i^T w_i
+#   weighted QP on x = [dv, tau, w_feet, (f_hand)] with physical constraints:
+#     - equation of motion (the 6 base rows have no motor: only the contact forces move them)
+#     - fixed feet: J_foot dv + dJ_foot v = 0
+#     - friction pyramid |f_x|, |f_y| <= mu f_z, f_z >= 0             (notes 07, section 1.3)
+#     - CoP inside each foot |m_x| <= (W/2) f_z, |m_y| <= (L/2) f_z   (notes 07, section 2.1)
+#     - torque, joint velocity and joint position limits
+#   acceleration tasks (PD):  J dv = a_d + Kd (v_d - v) + Kp (x_d - x) - dJ v,  with weights
+#   (CoM 100 > hand 30 > pelvis 10 > posture 0.02): the weights give the priority (notes 06, 5.1).
+#   The torques come from the same QP and go straight to the motors (PyBullet in TORQUE_CONTROL).
 #
-# Ejecutar:   python parte4_control_dinamico.py             (con ventana)
-#             python parte4_control_dinamico.py --sin-gui   (solo cálculo, gráficas y capturas)
-#             python parte4_control_dinamico.py --video     (además graba resultados/parte4.mp4)
+# Run:   python parte4_control_dinamico.py             (with window)
+#        python parte4_control_dinamico.py --sin-gui   (results, plots and snapshots only)
+#        python parte4_control_dinamico.py --video     (also records resultados/parte4.mp4)
 # =============================================================================
 
-# %% Librerías
+# %% Libraries
 import os
 import sys
 import time
@@ -59,49 +59,49 @@ os.makedirs(RESULTADOS, exist_ok=True)
 
 
 # %% =========================================================================
-# 1. Parámetros
+# 1. Parameters
 # ============================================================================
-DT = 1/500              # periodo de control = paso de simulación [s] (500 Hz)
+DT = 1/500              # control period = simulation step [s] (500 Hz)
 G = 9.81
-FRICCION = dict(lateralFriction=1.0, spinningFriction=0.02)    # pies - piso
-KP_MOTOR = np.r_[[0.05]*12, [0.3]*13]                          # solo para ponerlo de pie al inicio
+FRICCION = dict(lateralFriction=1.0, spinningFriction=0.02)    # feet - ground
+KP_MOTOR = np.r_[[0.05]*12, [0.3]*13]                          # only to make it stand at the start
 
-# Ganancias de las tareas (Kp, Kd = 2 sqrt(Kp): amortiguamiento crítico) y pesos del QP
+# Task gains (Kp, Kd = 2 sqrt(Kp): critical damping) and QP weights
 def pd(kp):
     return kp, 2*np.sqrt(kp)
 K_COM, K_TORSO, K_MANO, K_POST = pd(100.0), pd(100.0), pd(400.0), pd(30.0)
 PESO = dict(com=100.0, torso=10.0, mano=30.0, fuerza=1.0, postura=0.02)
 
-# a) control híbrido: pared frente a la mano derecha
-PARED_X = 0.20                          # cara de la pared [m]
+# a) hybrid control: wall in front of the right hand
+PARED_X = 0.20                          # wall face [m]
 MANO_Y, Z0_PARED, Z1_PARED = -0.13, 0.58, 0.66
-F_PARED = 20.0                          # fuerza deseada [N]
-KI_FUERZA = 8.0                         # acción integral sobre el error de fuerza [1/s]
+F_PARED = 20.0                          # desired force [N]
+KI_FUERZA = 8.0                         # integral action on the force error [1/s]
 TOL_FUERZA = 2.0                        # [N]
 
-# b) impedancia: la mano se comporta como masa-resorte-amortiguador  M_d dde + D de + K e = F
+# b) impedance: the hand behaves as a mass-spring-damper  M_d dde + D de + K e = F
 MANO_REPOSO = np.array([0.15, -0.15, 0.55])
-F_MANO = np.array([0.0, 0.0, -10.0])    # empujón hacia abajo [N]
+F_MANO = np.array([0.0, 0.0, -10.0])    # downward push [N]
 K_BLANDA, K_RIGIDA, M_D = 150.0, 600.0, 1.0
 TOL_IMP = 0.01                          # [m]
 
-# c) empujones al cuerpo (sobre la pelvis): (instante [s], fuerza [N], duración [s])
+# c) pushes on the body (at the pelvis): (time [s], force [N], duration [s])
 EMPUJONES = [(1.0, np.array([60.0, 0, 0]), 0.05),
              (3.0, np.array([0, 80.0, 0]), 0.05),
              (5.0, np.array([-50.0, 0, 0]), 0.05)]
 
-# d) caja de masa desconocida
-MASA_CAJA = 1.5                         # [kg] (el controlador no la conoce)
-CAJA = np.array([0.10, 0.20, 0.10])     # medidas [m]
-CAJA_POS = np.array([0.16, 0.0, 0.52])  # centro de la caja sobre la mesa
-SUBIDA = 0.10                           # cuánto la levanta [m]
-K_MANO_CAJA = pd(100.0)                 # manos más blandas: se ve cuánto se hunden sin adaptación
-GAMMA, LAMBDA = 8.0, 5.0                # ley adaptativa  dm = GAMMA s,  s = de + LAMBDA e
-TOL_ALTURA = 0.01                       # error de altura de las manos [m]
+# d) box of unknown mass
+MASA_CAJA = 1.5                         # [kg] (unknown to the controller)
+CAJA = np.array([0.10, 0.20, 0.10])     # size [m]
+CAJA_POS = np.array([0.16, 0.0, 0.52])  # box center on the table
+SUBIDA = 0.10                           # how far it is lifted [m]
+K_MANO_CAJA = pd(100.0)                 # softer hands: it shows how much they drop without adaptation
+GAMMA, LAMBDA = 8.0, 5.0                # adaptive law  dm = GAMMA s,  s = de + LAMBDA e
+TOL_ALTURA = 0.01                       # hand height error [m]
 
 
 # %% =========================================================================
-# 2. Robot y controlador
+# 2. Robot and controller
 # ============================================================================
 robot = HiRobot(use_gui=USE_GUI, gravedad=-9.81, dt_sim=DT)
 escena = vis.Escena(USE_GUI)
@@ -116,15 +116,15 @@ pos0 = robot.base_sobre_piso(qj0, quat0)
 q0 = robot.pin_q_from_state(pos0, quat0, qj0)
 robot.update(q0)
 R_PELVIS = robot.pose("base_link").rotation.copy()
-id_pelvis = -1                                   # PyBullet: la base es el eslabón -1
+id_pelvis = -1                                   # PyBullet: the base is link -1
 id_muneca_der = robot.link_ids["r_wrist_link"]
 
 
-USO = []                                         # torque / torque máximo del motor más exigido, en cada paso
+USO = []                                         # torque / maximum torque of the most loaded motor, at each step
 
 
 def de_pie():
-    """ Pone al robot de pie (control de posición) y pasa a control por torque """
+    """ Make the robot stand (position control) and switch to torque control """
     USO.clear()
     ctl.colocar_de_pie(robot, pos0, quat0, qj0, KP_MOTOR, pasos=400)
     dyn.preparar_torque(robot)
@@ -139,14 +139,14 @@ def medir():
 
 
 def tareas_cuerpo(c_d, dc_d=np.zeros(3)):
-    """ CdM, pelvis derecha y postura (el resto del cuerpo) """
+    """ CoM, upright pelvis and posture (the rest of the body) """
     return [cd.tarea_com(c_d, dc_d, np.zeros(3), *K_COM, PESO["com"]),
             cd.tarea_orientacion("base_link", R_PELVIS, *K_TORSO, PESO["torso"]),
             cd.tarea_postura(qj0, *K_POST, PESO["postura"])]
 
 
 def paso(tareas):
-    """ Resuelve el QP, envía los torques y avanza la simulación un paso """
+    """ Solve the QP, send the torques and advance the simulation one step """
     tau, _ = cd.resolver(tareas)
     dyn.enviar_torques(robot, tau)
     USO.append(np.max(np.abs(tau)/robot.tau_max))
@@ -164,7 +164,7 @@ def fuerza_contacto(cuerpo):
 
 
 class Reloj:
-    """ Con ventana, mantiene la animación en tiempo real (velocidad de la escena) """
+    """ With the window, keeps the animation in real time (scene speed) """
     def __init__(self):
         self.t0 = time.time()
 
@@ -176,26 +176,26 @@ class Reloj:
 
 
 def flecha(clave, punta, F, escala=0.01, color=(1, 0, 0)):
-    """ Flecha de una fuerza F que llega a 'punta' (1 cm por N) """
+    """ Arrow of a force F that ends at 'punta' (1 cm per N) """
     escena.linea(clave, np.asarray(punta) - escala*np.asarray(F), punta, color, 6)
 
 
 # %% =========================================================================
-# 3. a) Control híbrido fuerza/posición: empujar la pared con 20 N
+# 3. a) Hybrid force/position control: push the wall with 20 N
 # ============================================================================
 def prueba_pared():
     """
-    Control híbrido (sílabo 6.3.4): la dirección normal a la pared (x) se controla en fuerza y
-    las tangentes (y, z) en posición. Con la mano apoyada, el QP incluye la fuerza de la pared
-    f_n (restricción: aceleración normal nula, f_n >= 0) y la tarea f_n = f_d.
-    Control de fuerza explícito con acción integral: f_d = F + KI * integral(F - f_medida).
-    Equilibrio: la pared empuja al robot hacia atrás con F a la altura h de la mano; para que
-    el CdP quede en el centro de los pies el CdM se adelanta  dc = F h / (m g).
+    Hybrid control (syllabus 6.3.4): the direction normal to the wall (x) is force controlled and the
+    tangents (y, z) are position controlled. With the hand in contact, the QP includes the wall force
+    f_n (constraint: zero normal acceleration, f_n >= 0) and the task f_n = f_d.
+    Explicit force control with integral action: f_d = F + KI * integral(F - f_measured).
+    Balance: the wall pushes the robot back with F at the hand height h; to keep the CoP at the center
+    of the feet the CoM moves forward  dc = F h / (m g).
     """
-    titulo = "a) Control hibrido: empujar la pared con 20 N"
+    titulo = "a) Hybrid control: push the wall with 20 N"
     c0 = de_pie()
     pared = escena.caja([PARED_X + 0.05, MANO_Y, 0.45], [0.10, 0.50, 0.90], (0.75, 0.75, 0.8, 1), solida=True)
-    p.changeDynamics(pared, -1, lateralFriction=0.02)       # pared lisa: la mano puede deslizar
+    p.changeDynamics(pared, -1, lateralFriction=0.02)       # smooth wall: the hand can slide
     marca = escena.caja([PARED_X - 0.001, MANO_Y, Z0_PARED], [0.002, 0.04, 0.04], vis.GRIS)
     linea_z = escena.caja([PARED_X - 0.001, MANO_Y, (Z0_PARED + Z1_PARED)/2], [0.001, 0.004, Z1_PARED - Z0_PARED], vis.GRIS)
     M_mano = cd.marco("r_hand")[0].translation.copy()
@@ -204,46 +204,46 @@ def prueba_pared():
     T_IDA, V_ACERC = 2.0, 0.04
     t_cont, integral, f_filt, z_d = None, 0.0, 0.0, Z0_PARED
     reloj = Reloj()
-    escena.cartel(titulo, "La mano va hacia la pared", "", x=0.0)
+    escena.cartel(titulo, "The hand goes to the wall", "", x=0.0)
     for k in range(int(12.0/DT)):
         t = k*DT
         medir()
         f_med = fuerza_contacto(pared)
-        f_filt += 0.05*(f_med - f_filt)                       # pasa-bajos (~4 Hz)
+        f_filt += 0.05*(f_med - f_filt)                       # low-pass (~4 Hz)
         p_mano = cd.marco("r_hand")[0].translation
-        # ---- fases ----
+        # ---- phases ----
         F, f_d = 0.0, 0.0
-        if t < T_IDA:                                           # 1) acercarse
+        if t < T_IDA:                                           # 1) approach
             p_d, v_d, a_d = dyn.minimo_jerk_pva(M_mano, p_pre, t, T_IDA)
-            fase = "La mano va hacia la pared"
-        elif t_cont is None:                                    # 2) avanzar despacio hasta tocar
+            fase = "The hand goes to the wall"
+        elif t_cont is None:                                    # 2) move slowly until contact
             p_d = p_pre + [V_ACERC*(t - T_IDA), 0, 0]
             v_d, a_d = np.array([V_ACERC, 0, 0]), np.zeros(3)
-            fase = "Avanza despacio hasta tocar la pared"
+            fase = "Moves slowly until it touches the wall"
             if f_med > 1.0:
                 t_cont = t
-                cd.mano = ("r_hand", np.array([-1.0, 0, 0]))  # la pared empuja a la mano hacia -x
+                cd.mano = ("r_hand", np.array([-1.0, 0, 0]))  # the wall pushes the hand towards -x
                 y_cont = p_mano[1]
         if t_cont is not None:
             tc = t - t_cont
             F = F_PARED*np.clip(tc/1.0, 0, 1) if tc < 7.5 else F_PARED*np.clip((8.5 - tc)/1.0, 0, 1)
             z_d, dz_d, ddz_d = dyn.minimo_jerk_pva(Z0_PARED, Z1_PARED, tc - 2.0, 3.0)
             if tc < 1.0:
-                fase = "Aumenta la fuerza hasta 20 N"
+                fase = "Increases the force up to 20 N"
             elif tc < 5.0:
-                fase = "Sube por la pared sin dejar de empujar (fuerza en x, posicion en y-z)"
+                fase = "Goes up along the wall while pushing (force in x, position in y-z)"
             elif tc < 7.5:
-                fase = "Mantiene 20 N"
+                fase = "Holds 20 N"
             else:
-                fase = "Suelta la pared"
+                fase = "Leaves the wall"
             integral += DT*(F - f_filt) if 1.0 < tc < 7.5 else 0.0
             f_d = F + KI_FUERZA*integral
             p_d, v_d, a_d = np.array([0, y_cont, z_d]), np.array([0, 0, dz_d]), np.array([0, 0, ddz_d])
-            if tc > 8.5 and cd.mano is not None:                # retirar la mano
+            if tc > 8.5 and cd.mano is not None:                # move the hand away
                 cd.mano, t_suelta, p_suelta = None, t, p_mano.copy()
             if cd.mano is None:
                 p_d, v_d, a_d = dyn.minimo_jerk_pva(p_suelta, p_suelta - [0.06, 0, 0], t - t_suelta, 1.0)
-        # ---- CdM: equilibrio de momentos con la fuerza de la pared ----
+        # ---- CoM: moment balance with the wall force ------------------
         c_d = c0 + np.r_[F*p_mano[2]/(MASA*G), 0, 0]
         tareas = tareas_cuerpo(c_d)
         if cd.mano is not None:
@@ -255,19 +255,19 @@ def prueba_pared():
         f_qp = cd.x[-1] if cd.mano is not None else 0.0
         for clave, valor in zip(log, [t, F, f_filt, f_qp, p_mano.copy(), z_d, cd.c.copy(), c_d, inclinacion()]):
             log[clave].append(valor)
-        # ---- visualización ----
+        # ---- display ----------
         if k % 10 == 0:
             cumple = t_cont is not None and abs(f_filt - F_PARED) < TOL_FUERZA and abs(p_mano[2] - z_d) < 0.015
             escena.mover(marca, [PARED_X - 0.001, MANO_Y, z_d])
             escena.color(marca, vis.VERDE if cumple else vis.GRIS)
             if USE_GUI:
                 flecha("f", [PARED_X, p_mano[1], p_mano[2]], [f_filt, 0, 0])
-                escena.cartel(titulo, fase, f"fuerza medida: {f_filt:5.1f} N  (deseada {F:4.1f} N)   |   "
-                              f"altura de la mano: {100*p_mano[2]:.1f} cm (deseada {100*z_d:.1f})",
+                escena.cartel(titulo, fase, f"measured force: {f_filt:5.1f} N  (desired {F:4.1f} N)   |   "
+                              f"hand height: {100*p_mano[2]:.1f} cm (desired {100*z_d:.1f})",
                               (0, 0.55, 0) if cumple else (0, 0, 0), x=0.0)
             reloj.esperar(t)
         if t_cont is not None and abs(t - t_cont - 5.0) < DT/2:
-            escena.capturar("a) empuja 20 N y sube")
+            escena.capturar("a) pushes 20 N and moves up")
     escena.esperar(1.0)
     escena.borrar()
     for b in (pared, marca, linea_z):
@@ -278,22 +278,22 @@ def prueba_pared():
 
 
 # %% =========================================================================
-# 4. b) Control de impedancia: la mano cede como un resorte
+# 4. b) Impedance control: the hand yields like a spring
 # ============================================================================
 def prueba_impedancia():
     """
-    Control de impedancia (sílabo 6.3.3): se impone a la mano la dinámica deseada
-        M_d dde + D de + K e = F_ext,    e = x - x_reposo,   D = 2 sqrt(K M_d)
-    -> aceleración deseada  a* = (F_ext - D de - K e) / M_d.  La fuerza F_ext la mide un sensor
-    de fuerza en la muñeca (aquí se conoce porque la aplica el script) y entra en la dinámica del QP.
-    En régimen permanente la mano se desplaza e = F/K: blanda (K chico) cede mucho, rígida poco.
+    Impedance control (syllabus 6.3.3): the hand is given the desired dynamics
+        M_d dde + D de + K e = F_ext,    e = x - x_rest,   D = 2 sqrt(K M_d)
+    -> desired acceleration  a* = (F_ext - D de - K e) / M_d.  F_ext would come from a wrist force
+    sensor (here it is known because the script applies it) and enters the dynamics of the QP.
+    In steady state the hand moves e = F/K: a soft one (small K) yields a lot, a stiff one little.
     """
-    titulo = "b) Control de impedancia de la mano"
+    titulo = "b) Impedance control of the hand"
     c0 = de_pie()
     M_mano = cd.marco("r_hand")[0].translation.copy()
     reposo = escena.esfera(MANO_REPOSO, 0.015, vis.AZUL)
     meta = escena.esfera(MANO_REPOSO + F_MANO/K_BLANDA, 0.02, (0.55, 0.55, 0.55, 0.6))
-    # (instante de inicio, rigidez); cada empujón: sube 0.3 s, se mantiene 1.5 s, baja 0.3 s
+    # (start time, stiffness); each push: rises 0.3 s, holds 1.5 s, goes down 0.3 s
     empujes = [(2.5, K_BLANDA), (6.0, K_RIGIDA)]
     log = {k: [] for k in ["t", "e", "F", "K", "incl"]}
     reloj = Reloj()
@@ -303,15 +303,15 @@ def prueba_impedancia():
         medir()
         M, J, vel, _ = cd.marco("r_hand")
         e, de = M.translation - MANO_REPOSO, vel[:3]
-        # rigidez vigente y fuerza del "empujón"
-        F, fase = np.zeros(3), "La mano va a su posicion de reposo (punto azul)"
+        # current stiffness and force of the "push"
+        F, fase = np.zeros(3), "The hand goes to its rest position (blue dot)"
         for t_i, K_i in empujes:
             if t >= t_i - 1.0:
                 K = K_i
                 s = np.clip(min((t - t_i)/0.3, (t_i + 2.1 - t)/0.3), 0, 1)
                 F = s*F_MANO
-                fase = (f"Rigidez K = {K:.0f} N/m: " + ("empujan la mano 10 N hacia abajo" if s > 0 else
-                        "la sueltan: vuelve al reposo" if t > t_i else "lista para el empujon"))
+                fase = (f"Stiffness K = {K:.0f} N/m: " + ("the hand is pushed down with 10 N" if s > 0 else
+                        "released: it returns to rest" if t > t_i else "ready for the push"))
         D = 2*np.sqrt(K*M_D)
         cd.F_ext = {"r_hand": F}
         if t < 2.0:
@@ -333,8 +333,8 @@ def prueba_impedancia():
             escena.color(reposo, vis.VERDE if (t > 2.0 and not np.any(F) and np.linalg.norm(e) < TOL_IMP) else vis.AZUL)
             if USE_GUI:
                 flecha("f", M.translation, F, 0.012)
-                escena.cartel(titulo, fase, f"desplazamiento: {100*np.linalg.norm(e):4.1f} cm   |   "
-                              f"esperado F/K = {100*np.linalg.norm(F)/K:4.1f} cm", x=0.0)
+                escena.cartel(titulo, fase, f"displacement: {100*np.linalg.norm(e):4.1f} cm   |   "
+                              f"expected F/K = {100*np.linalg.norm(F)/K:4.1f} cm", x=0.0)
             reloj.esperar(t)
         for t_i, K_i in empujes:
             if abs(t - (t_i + 1.5)) < DT/2:
@@ -350,15 +350,15 @@ def prueba_impedancia():
 
 
 # %% =========================================================================
-# 5. c) Empujones al cuerpo, con y sin la restricción del CdP
+# 5. c) Pushes on the body, with and without the CoP constraint
 # ============================================================================
 def prueba_empujones(limitar_cdp):
     """
-    Tres empujones cortos a la pelvis (adelante, izquierda, atrás). El robot no los conoce:
-    los corrige con la realimentación del CdM. Sin la restricción del CdP el QP calcula
-    momentos en los tobillos que el piso no puede dar (CdP fuera del pie): el pie se voltea.
+    Three short pushes on the pelvis (forward, left, backward). The robot does not know them: it
+    corrects them with the CoM feedback. Without the CoP constraint the QP computes ankle moments that
+    the ground cannot give (CoP outside the foot): the foot tips over.
     """
-    titulo = f"c) Empujones al cuerpo, {'CON' if limitar_cdp else 'SIN'} restriccion del CdP"
+    titulo = f"c) Pushes on the body, {'WITH' if limitar_cdp else 'WITHOUT'} the CoP constraint"
     c0 = de_pie()
     cd.limitar_cdp = limitar_cdp
     esquinas = np.vstack([cd.marco(s)[0].act(np.array([sx*PIE_LARGO/2, sy*PIE_ANCHO/2, 0]))[:2]
@@ -397,22 +397,22 @@ def prueba_empujones(limitar_cdp):
                     pos = np.array(p.getBasePositionAndOrientation(robot.robot_id)[0])
                     F_i = activo[0][1]
                     escena.linea("empujon", pos - 0.004*F_i, pos, (1, 0, 0), 8)
-                    escena.texto("empujon_txt", "EMPUJON", pos - 0.004*F_i + [0, 0, 0.05], (1, 0, 0), 1.5)
+                    escena.texto("empujon_txt", "PUSH", pos - 0.004*F_i + [0, 0, 0.05], (1, 0, 0), 1.5)
                 else:
                     for clave in ["empujon", "empujon_txt"]:
                         if clave in escena.ids:
                             p.removeUserDebugItem(escena.ids.pop(clave))
-                escena.cartel(titulo, "En el piso: soporte (verde), CdM (azul) y CdP medido (morado)",
-                              f"inclinacion: {inclinacion():4.1f} grados   |   los pies se movieron {100*pies:.1f} cm", x=0.0)
+                escena.cartel(titulo, "On the ground: support (green), CoM (blue) and measured CoP (purple)",
+                              f"tilt: {inclinacion():4.1f} degrees   |   the feet moved {100*pies:.1f} cm", x=0.0)
             reloj.esperar(t)
         if inclinacion() > 30:
             caida = t
             break
     if caida is None:
-        escena.cartel(titulo, "RESISTIO los 3 empujones", "", (0, 0.55, 0), x=0.0)
+        escena.cartel(titulo, "RESISTED the 3 pushes", "", (0, 0.55, 0), x=0.0)
     else:
-        escena.cartel(titulo, f"SE CAYO a los {caida:.1f} s", "el CdP pedido sale del pie: el pie se voltea", (0.85, 0, 0), x=0.0)
-    escena.capturar(titulo[:2] + (" con CdP" if limitar_cdp else " sin CdP"))
+        escena.cartel(titulo, f"IT FELL after {caida:.1f} s", "the requested CoP leaves the foot: the foot tips over", (0.85, 0, 0), x=0.0)
+    escena.capturar(titulo[:2] + (" with CoP" if limitar_cdp else " without CoP"))
     escena.esperar(2.0)
     escena.borrar()
     for b in (soporte, id_com, id_cdp):
@@ -423,26 +423,26 @@ def prueba_empujones(limitar_cdp):
 
 
 # %% =========================================================================
-# 6. d) Caja de masa desconocida: control adaptativo e identificación
+# 6. d) Box of unknown mass: adaptive control and identification
 # ============================================================================
 def prueba_caja(adaptativo):
     """
-    Control adaptativo (sílabo 6.2): la caja entra en la dinámica del QP como media masa m_est/2
-    en cada mano (fuerza m_est/2 (g - a_mano)). Con m_est = 0 las manos se hunden; la ley adaptativa
-        dm_est/dt = GAMMA s,     s = de + LAMBDA e,   e = z_d - z   (promedio de las dos manos)
-    sube m_est hasta que el error se reduce (comprobado en simulación). No es una prueba de estabilidad:
-    con LAMBDA = 5 y las ganancias usadas, V = s^2/2 + (m - m_est)^2/(2 GAMMA) puede crecer por momentos.
-    Identificación (sílabo 6.10): con las fuerzas medidas en los pies,
-        sum f_z - M (g + ddc_z) = m (g + ddz_caja)   ->   m por mínimos cuadrados recursivos.
+    Adaptive control (syllabus 6.2): the box enters the QP dynamics as half a mass m_est/2 on each hand
+    (force m_est/2 (g - a_hand)). With m_est = 0 the hands drop; the adaptive law
+        dm_est/dt = GAMMA s,     s = de + LAMBDA e,   e = z_d - z   (mean of both hands)
+    raises m_est until the error is reduced (checked in simulation). It is not a stability proof: with
+    LAMBDA = 5 and these gains, V = s^2/2 + (m - m_est)^2/(2 GAMMA) can grow at times.
+    Identification (syllabus 6.10): with the forces measured at the feet,
+        sum f_z - M (g + ddc_z) = m (g + ddz_box)   ->   m by recursive least squares.
     """
-    titulo = f"d) Levantar una caja de masa desconocida, {'CON' if adaptativo else 'SIN'} control adaptativo"
+    titulo = f"d) Lift a box of unknown mass, {'WITH' if adaptativo else 'WITHOUT'} adaptive control"
     c0 = de_pie()
     mesa = escena.caja([CAJA_POS[0] + 0.04, 0, (CAJA_POS[2] - CAJA[2]/2)/2], [0.16, 0.30, CAJA_POS[2] - CAJA[2]/2],
                        (0.55, 0.4, 0.25, 1), solida=True)
     vis_caja = p.createVisualShape(p.GEOM_BOX, halfExtents=list(CAJA/2), rgbaColor=vis.ROJO)
     col_caja = p.createCollisionShape(p.GEOM_BOX, halfExtents=list(CAJA/2))
     caja = p.createMultiBody(MASA_CAJA, col_caja, vis_caja, basePosition=list(CAJA_POS))
-    for j in range(-1, p.getNumJoints(robot.robot_id)):        # el agarre es con restricciones fijas
+    for j in range(-1, p.getNumJoints(robot.robot_id)):        # the grasp uses fixed constraints
         p.setCollisionFilterPair(robot.robot_id, caja, j, -1, 0)
     manos = ("l_hand", "r_hand")
     agarre = {"l_hand": CAJA_POS + [0, CAJA[1]/2 + 0.02, 0], "r_hand": CAJA_POS - [0, CAJA[1]/2 + 0.02, 0]}
@@ -456,12 +456,12 @@ def prueba_caja(adaptativo):
         t = k*DT
         medir()
         if t < T_IR:
-            fase = "Las manos van a los lados de la caja"
+            fase = "The hands go to the sides of the box"
         elif t < T_SUBIR:
-            fase = "Toma la caja"
+            fase = "Takes the box"
         else:
-            fase = "Levanta la caja 10 cm sin conocer su masa"
-        if t >= T_AGARRE and not restr:                          # "cierra las manos"
+            fase = "Lifts the box 10 cm without knowing its mass"
+        if t >= T_AGARRE and not restr:                          # "closes the hands"
             for m, lado in zip(manos, "lr"):
                 Mw = p.getLinkState(robot.robot_id, robot.link_ids[f"{lado}_wrist_link"])
                 pc, qc = p.getBasePositionAndOrientation(caja)
@@ -479,19 +479,19 @@ def prueba_caja(adaptativo):
             e_z.append(p_d[2] - Mm.translation[2])
             de_z.append(v_d[2] - vel[2])
             tareas.append(cd.tarea_posicion(m, p_d, v_d, a_d, *K_MANO_CAJA, PESO["mano"]))
-        # ---- control adaptativo: el peso estimado entra en la dinámica ----
+        # ---- adaptive control: the estimated weight enters the dynamics ----
         e_z, de_z = np.mean(e_z), np.mean(de_z)
         if adaptativo and t >= T_SUBIR:
             m_est = max(0.0, m_est + DT*GAMMA*(de_z + LAMBDA*e_z))
         cd.carga = {m: m_est/2 for m in manos}
         paso(tareas)
-        # ---- identificación por mínimos cuadrados recursivos (caja en el aire) ----
+        # ---- identification by recursive least squares (box in the air) -----------
         dz_caja = p.getBaseVelocity(caja)[0][2]
         ddz_caja, dz_ant = (dz_caja - dz_ant)/DT, dz_caja
         en_aire = len(p.getContactPoints(caja, mesa)) == 0 and t > T_SUBIR
         if en_aire:
             fz = fuerza_contacto(robot.plane_id)
-            y, phi = fz - MASA*G, G + ddz_caja                      # (ddc_z del robot ~ 0: está quieto)
+            y, phi = fz - MASA*G, G + ddz_caja                      # (ddc_z of the robot ~ 0: it is still)
             K_rls = P_rls*phi/(1 + phi*P_rls*phi)
             m_rls += K_rls*(y - phi*m_rls)
             P_rls -= K_rls*phi*P_rls
@@ -501,12 +501,12 @@ def prueba_caja(adaptativo):
             ok = t > T_SUBIR + 2.0 and abs(e_z) < TOL_ALTURA
             p.changeVisualShape(caja, -1, rgbaColor=vis.VERDE if ok else vis.ROJO)
             if USE_GUI:
-                escena.cartel(titulo, fase, f"masa estimada (adaptativo): {m_est:4.2f} kg  |  identificada (pies): "
-                              f"{m_rls:4.2f} kg  |  real: {MASA_CAJA} kg  |  error de altura: {100*e_z:4.1f} cm",
+                escena.cartel(titulo, fase, f"estimated mass (adaptive): {m_est:4.2f} kg  |  identified (feet): "
+                              f"{m_rls:4.2f} kg  |  real: {MASA_CAJA} kg  |  height error: {100*e_z:4.1f} cm",
                               (0, 0.55, 0) if ok else (0, 0, 0), x=0.0)
             reloj.esperar(t)
         if abs(t - (T_FIN - 0.5)) < DT/2:
-            escena.capturar(f"d) {'con' if adaptativo else 'sin'} adaptativo")
+            escena.capturar(f"d) {'with' if adaptativo else 'without'} adaptation")
     escena.esperar(1.0)
     escena.borrar()
     for r_ in restr:
@@ -520,14 +520,14 @@ def prueba_caja(adaptativo):
 
 
 # %% =========================================================================
-# 7. Ejecutar las pruebas
+# 7. Run the tests
 # ============================================================================
 escena.camara(1.3, 60, -15, [0.05, 0.0, 0.50])
 video = vis.iniciar_video(os.path.join(RESULTADOS, "parte4.mp4")) if GRABAR else None
 t0 = time.time()
 R = {}
 if "a" in SOLO:
-    escena.camara(1.2, 0, -10, [0.10, -0.05, 0.50])          # de costado: se ven la mano y la pared
+    escena.camara(1.2, 0, -10, [0.10, -0.05, 0.50])          # from the side: the hand and the wall are visible
     R["a"] = prueba_pared()
 if "b" in SOLO:
     escena.camara(1.1, 30, -12, [0.10, -0.10, 0.50])
@@ -541,11 +541,11 @@ if "d" in SOLO:
     R["d_sin"] = prueba_caja(False)
     R["d_con"] = prueba_caja(True)
 vis.detener_video(video)
-print(f"Tiempo de simulación: {time.time() - t0:.0f} s")
+print(f"Simulation time: {time.time() - t0:.0f} s")
 
 
 # %% =========================================================================
-# 8. Resultados
+# 8. Results
 # ============================================================================
 def ventana(L, t0, t1):
     return (L["t"] >= t0) & (L["t"] < t1)
@@ -556,9 +556,9 @@ if "a" in R:
     tc = L["t_cont"]
     v = ventana(L, tc + 1.5, tc + 7.5)
     err_z = np.abs(L["mano"][v, 2] - L["z_d"][v]).max()
-    filas.append(("a) empujar la pared", f"{F_PARED:.0f} N y subir {100*(Z1_PARED - Z0_PARED):.0f} cm",
-                  f"{L['f_med'][v].mean():.1f} N (de {L['f_med'][v].min():.1f} a {L['f_med'][v].max():.1f}); "
-                  f"error de altura máx {100*err_z:.1f} cm",
+    filas.append(("a) push the wall", f"{F_PARED:.0f} N and move up {100*(Z1_PARED - Z0_PARED):.0f} cm",
+                  f"{L['f_med'][v].mean():.1f} N (from {L['f_med'][v].min():.1f} to {L['f_med'][v].max():.1f}); "
+                  f"max height error {100*err_z:.1f} cm",
                   np.all(np.abs(L["f_med"][v] - F_PARED) < TOL_FUERZA) and err_z < 0.015, L["uso"]))
 if "b" in R:
     L = R["b"]
@@ -566,88 +566,88 @@ if "b" in R:
         v = ventana(L, t_i + 1.3, t_i + 1.8)
         d = -L["e"][v, 2].mean()
         vuelta = np.abs(L["e"][ventana(L, t_i + 3.0, t_i + 3.4)]).max()
-        filas.append((f"b) impedancia K = {K_i:.0f} N/m", f"ceder F/K = {100*np.linalg.norm(F_MANO)/K_i:.1f} cm y volver",
-                      f"cede {100*d:.1f} cm; al soltar queda a {1000*vuelta:.1f} mm",
+        filas.append((f"b) impedance K = {K_i:.0f} N/m", f"yield F/K = {100*np.linalg.norm(F_MANO)/K_i:.1f} cm and return",
+                      f"yields {100*d:.1f} cm; after release it stays at {1000*vuelta:.1f} mm",
                       abs(d - np.linalg.norm(F_MANO)/K_i) < TOL_IMP and vuelta < TOL_IMP, L["uso"]))
-for clave, nombre in [("c_sin", "c) empujones, SIN restricción del CdP"), ("c_con", "c) empujones, CON restricción del CdP")]:
+for clave, nombre in [("c_sin", "c) pushes, WITHOUT the CoP constraint"), ("c_con", "c) pushes, WITH the CoP constraint")]:
     if clave in R:
         L = R[clave]
-        res = (f"se cae a {L['caida']:.1f} s" if L["caida"] is not None else
-               f"resiste; inclinación máx {L['incl'].max():.1f}°, pies se mueven {1000*L['pies'].max():.1f} mm")
-        filas.append((nombre, "resistir 3 empujones", res, L["caida"] is None, L["uso"]))
-for clave, nombre in [("d_sin", "d) caja, SIN adaptativo"), ("d_con", "d) caja, CON adaptativo")]:
+        res = (f"falls at {L['caida']:.1f} s" if L["caida"] is not None else
+               f"resists; max tilt {L['incl'].max():.1f}°, the feet move {1000*L['pies'].max():.1f} mm")
+        filas.append((nombre, "resist 3 pushes", res, L["caida"] is None, L["uso"]))
+for clave, nombre in [("d_sin", "d) box, WITHOUT adaptation"), ("d_con", "d) box, WITH adaptation")]:
     if clave in R:
         L = R[clave]
         v = L["t"] > L["t"][-1] - 1.0
         m_rls = L["m_rls"][~np.isnan(L["m_rls"])]
-        ident = f"; identificada {m_rls[-1]:.2f} kg" if len(m_rls) else "; la caja no despega de la mesa"
-        filas.append((nombre, f"levantar {100*SUBIDA:.0f} cm ({MASA_CAJA} kg)",
-                      f"error de altura {100*np.abs(L['e_z'][v]).max():.1f} cm; estimada {L['m_est'][-1]:.2f} kg{ident}",
+        ident = f"; identified {m_rls[-1]:.2f} kg" if len(m_rls) else "; the box does not leave the table"
+        filas.append((nombre, f"lift {100*SUBIDA:.0f} cm ({MASA_CAJA} kg)",
+                      f"height error {100*np.abs(L['e_z'][v]).max():.1f} cm; estimated {L['m_est'][-1]:.2f} kg{ident}",
                       np.abs(L["e_z"][v]).max() < TOL_ALTURA, L["uso"]))
 
-print("\n=== Resultados (medidos en la simulación) ===")
-print(f"{'prueba':40s} {'qué se pide':28s} {'resultado':70s} {'cumple':>7s} {'torque máx [%]':>15s}")
+print("\n=== Results (measured in the simulation) ===")
+print(f"{'test':40s} {'requirement':28s} {'result':70s} {'pass':>7s} {'max torque [%]':>15s}")
 for nombre, pide, res, ok, uso in filas:
-    print(f"{nombre:40s} {pide:28s} {res:70s} {'SI' if ok else 'NO':>7s} {uso:>15.0f}")
+    print(f"{nombre:40s} {pide:28s} {res:70s} {'YES' if ok else 'NO':>7s} {uso:>15.0f}")
 
-# Gráficas: cada panel responde una pregunta; la línea de referencia dice dónde debe quedar la curva
+# Plots: each panel answers one question; the reference line shows where the curve must be
 if set("abcd") <= set(SOLO):
     fig, ax = plt.subplots(3, 2, figsize=(13, 10.5))
     ax = ax.ravel()
-    # a) fuerza
+    # a) force
     L = R["a"]
-    ax[0].plot(L["t"], L["f_med"], "C0", label="medida (contactos de PyBullet)")
-    ax[0].plot(L["t"], L["f_qp"], "0.6", lw=1, label="pedida por el QP (con acción integral)")
-    ax[0].plot(L["t"], L["f_d"], "k--", lw=1, label="deseada")
+    ax[0].plot(L["t"], L["f_med"], "C0", label="measured (PyBullet contacts)")
+    ax[0].plot(L["t"], L["f_qp"], "0.6", lw=1, label="requested by the QP (with integral action)")
+    ax[0].plot(L["t"], L["f_d"], "k--", lw=1, label="desired")
     ax[0].axhspan(F_PARED - TOL_FUERZA, F_PARED + TOL_FUERZA, color="g", alpha=0.15, label=f"±{TOL_FUERZA:.0f} N")
     ax[0].set_ylabel("[N]"); ax[0].set_ylim(-2, 28)
-    ax[0].set_title("a) ¿Empuja la pared con 20 N?  La curva azul debe quedar en la franja verde", loc="left", fontsize=10)
-    ax[1].plot(L["t"], 100*L["mano"][:, 2], "C1", label="medida")
-    ax[1].plot(L["t"], 100*L["z_d"], "k--", lw=1, label="deseada")
-    ax[1].axvline(L["t_cont"], color="gray", lw=0.8, ls=":", label="toca la pared")
-    ax[1].set_ylabel("altura de la mano [cm]")
-    ax[1].set_title("a) ¿Sube por la pared mientras empuja?  (posición en z, fuerza en x)", loc="left", fontsize=10)
-    # b) impedancia
+    ax[0].set_title("a) Does it push the wall with 20 N?  The blue curve must stay in the green band", loc="left", fontsize=10)
+    ax[1].plot(L["t"], 100*L["mano"][:, 2], "C1", label="measured")
+    ax[1].plot(L["t"], 100*L["z_d"], "k--", lw=1, label="desired")
+    ax[1].axvline(L["t_cont"], color="gray", lw=0.8, ls=":", label="touches the wall")
+    ax[1].set_ylabel("hand height [cm]")
+    ax[1].set_title("a) Does it move up along the wall while pushing?  (position in z, force in x)", loc="left", fontsize=10)
+    # b) impedance
     L = R["b"]
-    ax[2].plot(L["t"], -100*L["e"][:, 2], "C0", label="desplazamiento de la mano (hacia abajo)")
+    ax[2].plot(L["t"], -100*L["e"][:, 2], "C0", label="hand displacement (downwards)")
     for (t_i, K_i), col in zip(L["empujes"], ["C2", "C3"]):
         ax[2].hlines(100*np.linalg.norm(F_MANO)/K_i, t_i, t_i + 1.8, colors=col, ls="--",
-                     label=f"F/K con K = {K_i:.0f} N/m")
+                     label=f"F/K with K = {K_i:.0f} N/m")
     ax[2].axhline(0, color="k", lw=0.8)
     ax[2].set_ylabel("[cm]"); ax[2].set_xlim(2.0, L["t"][-1]); ax[2].set_ylim(-0.5, 8)
-    ax[2].set_title("b) ¿La mano cede como un resorte y vuelve?  La curva debe tocar cada línea y volver a 0",
+    ax[2].set_title("b) Does the hand yield like a spring?  It must reach each line and return to 0",
                     loc="left", fontsize=10)
-    # c) empujones
-    for clave, col, nombre in [("c_sin", "C3", "SIN restricción del CdP"), ("c_con", "C2", "CON restricción del CdP")]:
+    # c) pushes
+    for clave, col, nombre in [("c_sin", "C3", "WITHOUT the CoP constraint"), ("c_con", "C2", "WITH the CoP constraint")]:
         L = R[clave]
         ax[3].plot(L["t"], L["incl"], col, label=nombre)
     for t_i, _, _ in EMPUJONES:
         ax[3].axvline(t_i, color="r", lw=0.8, ls=":")
-    ax[3].axhline(30, color="r", ls="--", label="caída (30°)")
-    ax[3].set_ylabel("inclinación [°]"); ax[3].set_ylim(0, 35)
-    ax[3].set_title("c) ¿Resiste los empujones? (líneas rojas: empujón)  Debe quedar lejos de 30°", loc="left", fontsize=10)
-    # d) caja
-    for clave, col, nombre in [("d_sin", "C3", "SIN adaptativo"), ("d_con", "C2", "CON adaptativo")]:
+    ax[3].axhline(30, color="r", ls="--", label="fall (30°)")
+    ax[3].set_ylabel("tilt [°]"); ax[3].set_ylim(0, 35)
+    ax[3].set_title("c) Does it resist the pushes? (red lines: push)  It must stay far from 30°", loc="left", fontsize=10)
+    # d) box
+    for clave, col, nombre in [("d_sin", "C3", "WITHOUT adaptation"), ("d_con", "C2", "WITH adaptation")]:
         L = R[clave]
         ax[4].plot(L["t"], 100*L["e_z"], col, label=nombre)
     ax[4].axhspan(-100*TOL_ALTURA, 100*TOL_ALTURA, color="g", alpha=0.15, label="±1 cm")
-    ax[4].set_ylabel("altura pedida - medida [cm]")
-    ax[4].set_title("d) ¿Las manos suben la caja a la altura pedida?  Debe terminar en la franja verde", loc="left", fontsize=10)
+    ax[4].set_ylabel("requested - measured height [cm]")
+    ax[4].set_title("d) Do the hands lift the box to the requested height?  It must end in the green band", loc="left", fontsize=10)
     L = R["d_con"]
-    ax[5].plot(L["t"], L["m_est"], "C2", label="estimada (control adaptativo)")
-    ax[5].plot(L["t"], L["m_rls"], "C0", label="identificada (mínimos cuadrados, fuerzas en los pies)")
-    ax[5].axhline(MASA_CAJA, color="k", ls="--", label=f"masa real ({MASA_CAJA} kg)")
+    ax[5].plot(L["t"], L["m_est"], "C2", label="estimated (adaptive control)")
+    ax[5].plot(L["t"], L["m_rls"], "C0", label="identified (least squares, forces at the feet)")
+    ax[5].axhline(MASA_CAJA, color="k", ls="--", label=f"real mass ({MASA_CAJA} kg)")
     ax[5].set_ylabel("[kg]"); ax[5].set_ylim(0, 2.2)
-    ax[5].set_title("d) ¿Cuánto pesa la caja?  Las curvas deben llegar a la línea negra", loc="left", fontsize=10)
+    ax[5].set_title("d) How heavy is the box?  The curves must reach the black line", loc="left", fontsize=10)
     for i, a in enumerate(ax):
         a.grid(True, alpha=0.4)
         a.legend(loc="upper right" if i == 2 else "lower right", fontsize=8)
         a.set_xlabel("t [s]")
-    fig.suptitle("Parte 4: control dinámico por torques (QP con dinámica y contactos)")
+    fig.suptitle("Part 4: dynamic torque control (QP with dynamics and contacts)")
     fig.tight_layout()
     fig.savefig(os.path.join(RESULTADOS, "parte4_resultados.png"), dpi=110)
-    escena.guardar_capturas(os.path.join(RESULTADOS, "parte4_capturas.png"), "Parte 4: control dinámico", columnas=4)
-    print("Figuras guardadas en", RESULTADOS)
+    escena.guardar_capturas(os.path.join(RESULTADOS, "parte4_capturas.png"), "Part 4: dynamic control", columnas=4)
+    print("Figures saved in", RESULTADOS)
     if USE_GUI:
         plt.show()
 robot.desconectar()

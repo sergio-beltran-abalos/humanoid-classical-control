@@ -1,21 +1,21 @@
 """
-iLQR (sílabo 6.7.4: "otros métodos: iLQR, DDP") para la patada.
+iLQR (syllabus 6.7.4: "other methods: iLQR, DDP") for the kick.
 
-Usa exactamente el mismo modelo discreto (dinámica de cuerpo completo con el pie de apoyo
-como contacto rígido) y el mismo costo que la transcripción directa de trayectorias.py.
-La diferencia está en el método:
+Uses exactly the same discrete model (whole-body dynamics with the stance foot as a rigid
+contact) and the same cost as the direct transcription in trayectorias.py. The method is
+what changes:
 
-  - Transcripción directa: optimiza estados y torques a la vez; la dinámica y las
-    restricciones (CoP, fricción, torques, golpe) son restricciones duras del NLP (IPOPT).
-  - iLQR: solo los torques son incógnitas. La trayectoria se obtiene simulando la dinámica
-    (shooting) y se mejora con una pasada hacia atrás tipo Riccati:
+  - Direct transcription: optimizes states and torques together; the dynamics and the
+    constraints (CoP, friction, torques, impact) are hard constraints of the NLP (IPOPT).
+  - iLQR: only the torques are unknown. The trajectory comes from simulating the dynamics
+    (shooting) and is improved with a Riccati-like backward pass:
         Q_x  = l_x + A^T V_x            Q_u  = l_u + B^T V_x
         Q_xx = l_xx + A^T V_xx A        Q_uu = l_uu + B^T V_xx B (+ reg I)
         Q_ux = l_ux + B^T V_xx A
         k = -Q_uu^-1 Q_u,   K = -Q_uu^-1 Q_ux
-    y una pasada hacia adelante  u_k = u_k_nom + alfa k_k + K_k (x_k - x_k_nom).
-    Las restricciones solo pueden entrar como penalizaciones en el costo, y a cambio las
-    ganancias K_k salen del mismo cálculo.
+    and a forward pass  u_k = u_k_nom + alpha k_k + K_k (x_k - x_k_nom).
+    Constraints can only enter as penalties in the cost; in exchange, the gains K_k come
+    from the same computation.
 """
 import time
 
@@ -27,7 +27,7 @@ from .trayectorias import G, error_rot, torques_estaticos
 
 
 def _pen(g, rho):
-    """Penalización cuadrática de una restricción g <= 0 (en unidades normalizadas)."""
+    """Quadratic penalty of a constraint g <= 0 (in normalized units)."""
     return rho * ca.sumsqr(ca.fmax(0, g))
 
 
@@ -47,7 +47,7 @@ def ilqr(mod, q0, p_contacto, direccion, v_golpe, T=1.2, N=60, t_golpe=0.66,
     y_lo, y_hi = FOOT_Y[0] + margen[1], FOOT_Y[1] - margen[1]
     lado = np.sign(pl0[1] - ps0[1])
 
-    # ------------------------------------------------ costo y derivadas simbólicas
+    # ------------------------------------------------ symbolic cost and derivatives
     dq, dv, du = ca.MX.sym("dq", nv), ca.MX.sym("dv", nv), ca.MX.sym("du", nu)
     qn, vn, un = ca.MX.sym("qn", nq), ca.MX.sym("vn", nv), ca.MX.sym("un", nu)
     qn1, vn1 = ca.MX.sym("qn1", nq), ca.MX.sym("vn1", nv)
@@ -56,10 +56,10 @@ def ilqr(mod, q0, p_contacto, direccion, v_golpe, T=1.2, N=60, t_golpe=0.66,
     a = (v1 - v) / dt
     fx, fy, fz, mx, my, mz = [lam[i] for i in range(6)]
 
-    # Mismo costo que la transcripción directa
+    # Same cost as the direct transcription
     l_base = dt * (w_tau * ca.sumsqr(u / mod.tau_max) + w_acc * ca.sumsqr(a[6:])
                    + w_post * ca.sumsqr(q[7:] - qj0))
-    # Restricciones -> penalizaciones (fuerzas / mg, longitudes en cm, ángulos x10)
+    # Constraints -> penalties (forces / mg, lengths in cm, angles x10)
     g_c = ca.vertcat((0.2 * mg - fz) / mg,
                      (ca.fabs(fx) - mu * fz) / mg, (ca.fabs(fy) - mu * fz) / mg,
                      100 * (x_lo * fz + my) / mg, 100 * (-my - x_hi * fz) / mg,
@@ -122,7 +122,7 @@ def ilqr(mod, q0, p_contacto, direccion, v_golpe, T=1.2, N=60, t_golpe=0.66,
                 return None
         return Qs, Vs, Us
 
-    # Misma estimación inicial que la transcripción: postura quieta + torques de gravedad
+    # Same initial guess as the transcription: still posture + gravity torques
     _, tau0 = torques_estaticos(mod, q0)
     Un = np.repeat(tau0[:, None], N, axis=1) if U0 is None else U0.copy()
     kff = np.zeros((N, nu))
@@ -134,7 +134,7 @@ def ilqr(mod, q0, p_contacto, direccion, v_golpe, T=1.2, N=60, t_golpe=0.66,
     historia = [J]
     t0 = time.time()
     for it in range(iters):
-        # ------------------------------------------------ pasada hacia atrás
+        # ------------------------------------------------ backward pass
         gfx, Hfx = d_fin(zx, zx, Qn[:, N], Vn[:, N])
         Vx, Vxx = np.array(gfx).ravel(), np.array(Hfx)
         ok = True
@@ -165,7 +165,7 @@ def ilqr(mod, q0, p_contacto, direccion, v_golpe, T=1.2, N=60, t_golpe=0.66,
             if reg > 1e8:
                 break
             continue
-        # ------------------------------------------------ pasada hacia adelante
+        # ------------------------------------------------ forward pass
         mejor = None
         for alfa in (1.0, 0.5, 0.25, 0.1, 0.05, 0.01):
             r = rollout(Qn, Vn, Un, kn, Kn, alfa)
@@ -187,7 +187,7 @@ def ilqr(mod, q0, p_contacto, direccion, v_golpe, T=1.2, N=60, t_golpe=0.66,
         reg = max(reg / 3, 1e-6)
         historia.append(J)
         if verbose and (it % cada == 0):
-            print(f"  iLQR it {it:3d}: J = {J:.5f} (costo base {Jb:.4f}) alfa = {alfa}, "
+            print(f"  iLQR it {it:3d}: J = {J:.5f} (base cost {Jb:.4f}) alpha = {alfa}, "
                   f"reg = {reg:.0e}, {time.time() - t0:.0f} s", flush=True)
         if mejora < tol * max(1.0, abs(J)):
             break

@@ -1,4 +1,4 @@
-"""Comprobaciones del agarre y del apoyo de la caja, y ejecución con guardado si algo falla."""
+"""Checks of the grasp and of the box support, and execution that saves the data on failure."""
 
 import sys
 import traceback
@@ -16,8 +16,8 @@ def confirmar_agarre(client, robot_id, caja, ids_mano, masa, mu):
     normales = [fuerzas[f][0] for f in 'LR']
     if min(normales) <= 0 or mu * sum(normales) < 1.05 * masa * 9.81:
         raise RuntimeError(
-            'Agarre no confirmado: faltan contactos bilaterales o '
-            'capacidad de fricción estática (margen 5%)'
+            'Grasp not confirmed: missing contacts on both sides or '
+            'static friction capacity (5% margin)'
         )
     return fuerzas
 
@@ -26,11 +26,11 @@ def confirmar_apoyo_caja(client, caja, superficie):
     pts = p.getContactPoints(bodyA=caja, bodyB=superficie, physicsClientId=client)
     masa = p.getDynamicsInfo(caja, -1, physicsClientId=client)[0]
     if sum(max(ct[9], 0.0) for ct in pts) < 0.5 * masa * 9.81:
-        raise RuntimeError('No se suelta la caja: no se observa contacto con el destino')
+        raise RuntimeError('The box is not released: no contact with the table is observed')
 
 
 def ejecutar(main):
-    """Ejecuta la prueba. Si falla, guarda los datos registrados y devuelve 1."""
+    """Run the trial. If it fails, save the logged data and return 1."""
     from .robot import Robot
 
     try:
@@ -65,7 +65,7 @@ def ejecutar(main):
                 agarre=getattr(robot, 'agarre_modelado', 'sin_objeto'),
                 parametros={'error': str(exc), 'argumentos': sys.argv[1:]},
             )
-        print('PRUEBA ABORTADA:', exc)
+        print('TRIAL ABORTED:', exc)
         return 1
     finally:
         robot = getattr(Robot, 'ultimo', None)

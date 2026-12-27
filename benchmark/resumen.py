@@ -1,11 +1,11 @@
 """
-Resume los resultados de benchmark.py: tabla en Markdown y gráfico de porcentaje de éxito.
+Summarize the results of benchmark.py: Markdown table and success rate plot.
 
-El intervalo es el de Wilson al 95 %: con pocas pruebas el porcentaje es aproximado y el
-intervalo dice cuánto. Para comparar controladores se cuentan además los casos en que, con la
-misma condición, uno aguanta y el otro no.
+The interval is the 95 % Wilson interval: with few trials the rate is approximate and the interval
+says by how much. To compare controllers it also counts the cases where, under the same condition,
+one survives and the other does not.
 
-Uso: python benchmark/resumen.py
+Usage: python benchmark/resumen.py
 """
 import argparse
 import os
@@ -56,7 +56,7 @@ def main():
                 A, B = grupo[a], grupo[b]
                 comunes = A[5].keys() & B[5].keys()
                 if titulo.startswith("Walking") and "Atom01" in A[0]:
-                    continue                                     # robots distintos: no se comparan
+                    continue                                     # different robots: they are not compared
                 lineas.append(f"- Same condition, only \"{A[0]}\" survives: "
                               f"{sum(A[5][i] and not B[5][i] for i in comunes)}; only \"{B[0]}\" survives: "
                               f"{sum(B[5][i] and not A[5][i] for i in comunes)}")

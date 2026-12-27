@@ -1,14 +1,14 @@
-"""Compara tres generadores de marcha ante el mismo empujón:
+"""Compare three walking pattern generators under the same push:
 
-    lazo abierto         patrón analítico del LIPM
-    MPC                  mueve el ZMP dentro del pie de apoyo
-    MPC + capture point  además mueve la siguiente pisada
+    open loop            analytic LIPM pattern
+    MPC                  moves the ZMP inside the stance foot
+    MPC + capture point  also moves the next footstep
 
-Las pisadas y el control de cuerpo completo son iguales en los tres. Se mide el
-desvío del CoM, cuánto tiempo queda el ZMP dentro del apoyo, cuántas veces se
-satura y cuánto cambia el paso.
+The footsteps and the whole-body control are the same in all three. It measures the CoM
+deviation, how long the ZMP stays inside the support, how often it saturates and how much
+the step changes.
 
-Uso:
+Usage:
     python compare_mpc_dcm.py
     python compare_mpc_dcm.py --push 0.25 --push-t 2.2 --cycles 3
     python compare_mpc_dcm.py --no-plot
@@ -32,12 +32,12 @@ HERE = Path(__file__).resolve().parent
 FIGS = HERE / "figs"
 
 CASOS = (
-    ("ff", "LAZO ABIERTO (analitico)"),
+    ("ff", "OPEN LOOP (analytic)"),
     ("mpc", "MPC (ZMP feedback)"),
     ("cp", "MPC + capture point"),
 )
 
-# Metricas que se guardan en el npz (y que pinta plot_mpc_dcm.py)
+# Metrics saved in the npz (and drawn by plot_mpc_dcm.py)
 CLAVES = ("desvio_max", "desvio_fin", "pies_max", "zmp_dentro", "zmp_fuera",
           "sat", "adj_max", "n_adj")
 
@@ -53,7 +53,7 @@ def correr(push, adjust, ff, args):
 
 
 def cajas(p, k):
-    """AABB (lo(2), hi(2)) de cada pie en contacto en el paso k."""
+    """AABB (lo(2), hi(2)) of each foot in contact at step k."""
     out = []
     for hist, on in ((p["pL_hist"], p["contact_L"]),
                      (p["pR_hist"], p["contact_R"])):
@@ -64,7 +64,7 @@ def cajas(p, k):
 
 
 def distancia_fuera(pt, cajas_k):
-    """Distancia de `pt` al poligono de apoyo (0 si esta dentro)."""
+    """Distance from `pt` to the support polygon (0 if it is inside)."""
     if not cajas_k:
         return 0.0
     d = min(np.hypot(max(lo[0] - pt[0], 0.0, pt[0] - hi[0]),
@@ -74,7 +74,7 @@ def distancia_fuera(pt, cajas_k):
 
 
 def limites_caja(p):
-    """(lo(N,2), hi(N,2)) caja envolvente del apoyo en cada instante."""
+    """(lo(N,2), hi(N,2)) bounding box of the support at each instant."""
     lo = np.full((p["N"], 2), np.nan)
     hi = np.full((p["N"], 2), np.nan)
     for k in range(p["N"]):
@@ -86,7 +86,7 @@ def limites_caja(p):
 
 
 def metricas(p, com_nom, k_push):
-    """Numeros de una marcha, medidos despues del empujon."""
+    """Numbers of one walk, measured after the push."""
     com = p["com_hist"][:, :2]
     desvio = np.linalg.norm(com - com_nom, axis=1) * 1000.0
     zmp_imp = plip.implied_zmp(com, DT, p["z_c"])
@@ -108,20 +108,20 @@ def metricas(p, com_nom, k_push):
 
 def tabla(m, push):
     filas = [
-        ("Desvio del CoM vs nominal (max) [mm]", "desvio_max"),
-        ("Desvio del CoM vs nominal (final) [mm]", "desvio_fin"),
-        ("Error maximo de pies [mm]", "pies_max"),
-        ("ZMP implicito dentro del poligono [%]", "zmp_dentro"),
-        ("ZMP implicito fuera (max) [mm]", "zmp_fuera"),
-        ("ZMP planificado saturado [%]", "sat"),
-        ("Ajuste maximo de paso [mm]", "adj_max"),
-        ("Correcciones de paso", "n_adj"),
+        ("CoM deviation from nominal (max) [mm]", "desvio_max"),
+        ("CoM deviation from nominal (final) [mm]", "desvio_fin"),
+        ("Maximum foot error [mm]", "pies_max"),
+        ("Implicit ZMP inside the polygon [%]", "zmp_dentro"),
+        ("Implicit ZMP outside (max) [mm]", "zmp_fuera"),
+        ("Planned ZMP saturated [%]", "sat"),
+        ("Maximum step adjustment [mm]", "adj_max"),
+        ("Step corrections", "n_adj"),
     ]
-    cortas = ("lazo abierto", "MPC", "MPC+CP")
+    cortas = ("open loop", "MPC", "MPC+CP")
     ancho = max(len(t) for t, _ in filas) + 2
     col = max(len(c) for c in cortas) + 2
     cab = " " * ancho + "".join(f"{c:>{col}}" for c in cortas)
-    out = [f"Empujon: {push:+.2f} m/s al CoM", cab, "-" * len(cab)]
+    out = [f"Push: {push:+.2f} m/s to the CoM", cab, "-" * len(cab)]
     for etq, clave in filas:
         vals = "".join(f"{float(m[c[0]][clave]):>{col}.1f}" for c in CASOS)
         out.append(f"{etq:<{ancho}}{vals}")
@@ -130,16 +130,16 @@ def tabla(m, push):
 
 # ---------------------------------------------------------------------------
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Analitico vs MPC vs MPC+capture point")
+    ap = argparse.ArgumentParser(description="Analytic vs MPC vs MPC+capture point")
     ap.add_argument("--cycles", type=float, default=3.0)
     ap.add_argument("--T", type=float, default=1.5)
     ap.add_argument("--step", type=float, default=0.08)
     ap.add_argument("--height", type=float, default=0.04)
     ap.add_argument("--w-com", type=float, default=1000.0)
     ap.add_argument("--k-com", type=float, default=30.0)
-    ap.add_argument("--push", type=float, default=0.25, help="empujon [m/s]")
-    ap.add_argument("--push-t", type=float, default=2.2, help="instante [s]")
-    ap.add_argument("--adj-max", type=float, default=0.25, help="tope del paso [m]")
+    ap.add_argument("--push", type=float, default=0.25, help="push [m/s]")
+    ap.add_argument("--push-t", type=float, default=2.2, help="time [s]")
+    ap.add_argument("--adj-max", type=float, default=0.25, help="step limit [m]")
     ap.add_argument("--adj-max-y", type=float, default=0.05)
     ap.add_argument("--k-adj", type=float, default=1.0)
     ap.add_argument("--freeze", type=float, default=0.6)
@@ -156,27 +156,27 @@ def main() -> None:
     adjust = {"k": args.k_adj, "max": args.adj_max, "max_y": args.adj_max_y,
               "freeze": args.freeze}
 
-    print("1/4  marcha nominal (patron analitico)...")
+    print("1/4  nominal walk (analytic pattern)...")
     p_nom = swl.plan_walk(args.cycles, args.T, args.step, args.height,
                           args.w_com, args.k_com, verbose=False)
     com_nom = p_nom["com_ref"][:, :2]
     res = {}
-    print("2/4  lazo abierto con empujon...")
+    print("2/4  open loop with push...")
     res["ff"] = correr(push, False, True, args)
-    print("3/4  MPC con empujon (pasos fijos)...")
+    print("3/4  MPC with push (fixed steps)...")
     res["mpc"] = correr(push, False, False, args)
-    print("4/4  MPC + capture point con empujon...")
+    print("4/4  MPC + capture point with push...")
     res["cp"] = correr(push, True, False, args)
 
     m = {c: metricas(res[c], com_nom, k_push) for c, _ in CASOS}
     print("\n" + "=" * 78)
     print(tabla(m, 0.0 if push is None else push[0]))
     print("=" * 78)
-    print("'ZMP implicito dentro' es el % de tiempo en que el robot no se")
-    print("caeria.  El lazo abierto y el MPC sin mover los pies se salen del pie;")
-    print("moviendo el pie (capture point) el ZMP vuelve a caer dentro del apoyo.\n")
+    print("'Implicit ZMP inside' is the % of time in which the robot would not")
+    print("fall.  The open loop and the MPC with fixed feet leave the foot;")
+    print("moving the foot (capture point) brings the ZMP back inside the support.\n")
 
-    # --- datos para el grafico ---
+    # --- data for the plot ---
     FIGS.mkdir(exist_ok=True)
     datos = {"t": np.arange(p_nom["N"]) * DT, "k_push": k_push,
              "push": np.array([0.0 if push is None else push[0]])}
@@ -197,11 +197,11 @@ def main() -> None:
     datos["met_names"] = np.array(CLAVES)
     datos["casos"] = np.array([c for c, _ in CASOS])
     np.savez(FIGS / "mpc_vs_dcm.npz", **datos)
-    print(f"Datos guardados en figs/mpc_vs_dcm.npz")
+    print(f"Data saved in figs/mpc_vs_dcm.npz")
 
     if not args.no_plot:
         script = HERE / "plot_mpc_dcm.py"
-        print(f"Generando grafico (proceso aparte): {script.name}")
+        print(f"Creating the plot (separate process): {script.name}")
         subprocess.run([sys.executable, str(script)], cwd=HERE, check=False)
 
 

@@ -1,28 +1,28 @@
 # =============================================================================
-# Proyecto humanoide Hi - Misión integradora: fútbol
-# (une las partes 3, 4, 5 y 6: percepción -> planificación -> control, como en RoboCup)
+# Hi humanoid - Final mission: soccer
+# (joins parts 3, 4, 5 and 6: perception -> planning -> control, as in RoboCup)
 #
-# El robot está de pie y no sabe dónde está la pelota. Debe:
-#   1) Buscarla con la cámara de la cabeza (baja la cabeza y barre) y centrarla en la imagen con
-#      servocontrol visual basado en imagen (IBVS, parte 6).
-#   2) Estimar su posición 3D con la profundidad (p = Z [x, y, 1], como en el PBVS de la parte 6)
-#      y con eso planificar los pasos: cuántos, de qué largo y cuánto de costado, para que el pie
-#      derecho quede justo detrás de la pelota.
-#   3) Caminar hasta ella con el patrón de marcha LIP + MPC y el control de balance mediante DCM
-#      (parte 3), mirándola todo el tiempo (IBVS en el cuello dentro del HQP).
-#   4) Pasar a control por torques (QP de cuerpo completo de la parte 4), volver a estimar la
-#      pelota (ahora de cerca) y planificar el golpe offline con iLQR (parte 5).
-#   5) Patear al arco y seguir la pelota con la mirada.
-# Marcadores: huellas planificadas grises -> verdes cuando el pie aterriza a < 1.5 cm; cruz azul =
-# posición estimada de la pelota; postes del arco -> verdes con el GOL. Con ventana se abre además
-# la imagen de la cámara del robot (cruz verde s*, círculo amarillo s).
+# The robot is standing and does not know where the ball is. It must:
+#   1) Look for it with the head camera (lower the head and sweep) and center it in the image with
+#      image-based visual servoing (IBVS, part 6).
+#   2) Estimate its 3D position with the depth (p = Z [x, y, 1], as in the PBVS of part 6) and use
+#      it to plan the steps: how many, how long and how far sideways, so that the right foot ends
+#      just behind the ball.
+#   3) Walk to it with the LIP + MPC walking pattern and the DCM balance control (part 3), looking
+#      at it all the time (IBVS on the neck inside the HQP).
+#   4) Switch to torque control (whole-body QP of part 4), estimate the ball again (now from close)
+#      and plan the kick offline with iLQR (part 5).
+#   5) Kick into the goal and follow the ball with the head.
+# Markers: planned footprints gray -> green when the foot lands at < 1.5 cm; blue cross = estimated
+# ball position; goal posts -> green after a GOAL. With the window, the robot camera image is also
+# shown (green cross s*, yellow circle s).
 #
-# Ejecutar:   python mision_futbol.py             (con ventana)
-#             python mision_futbol.py --sin-gui   (solo cálculo, gráficas y capturas)
-#             python mision_futbol.py --video     (además graba resultados/mision.mp4)
+# Run:   python mision_futbol.py             (with window)
+#        python mision_futbol.py --sin-gui   (results, plots and snapshots only)
+#        python mision_futbol.py --video     (also records resultados/mision.mp4)
 # =============================================================================
 
-# %% Librerías
+# %% Libraries
 import os
 import sys
 import time
@@ -51,16 +51,16 @@ os.makedirs(RESULTADOS, exist_ok=True)
 
 
 # %% =========================================================================
-# 1. Parámetros
+# 1. Parameters
 # ============================================================================
 FRICCION = dict(lateralFriction=1.0, spinningFriction=0.02)
 
-# cancha: la pelota está donde el robot no sabe; el arco, 1.16 m detrás de la pelota
+# field: the robot does not know where the ball is; the goal is 1.16 m behind the ball
 RADIO_BOLA, MASA_BOLA = 0.06, 0.15
 BOLA = np.array([0.62, 0.08, RADIO_BOLA])
 ARCO_X, ARCO_Y, ARCO_ANCHO, ARCO_ALTO = BOLA[0] + 1.16, BOLA[1] - 0.02, 0.50, 0.30
 
-# cámara virtual en la cabeza (modelo pinhole, como en la parte 6)
+# virtual camera in the head (pinhole model, as in part 6)
 ANCHO, ALTO, FOV = 160, 120, 60.0
 F = (ALTO/2)/np.tan(np.deg2rad(FOV/2))
 CU, CV = ANCHO/2, ALTO/2
@@ -68,19 +68,19 @@ CERCA, LEJOS, FPS = 0.03, 5.0, 30
 R_CAMARA = np.array([[0., 0., 1.], [-1., 0., 0.], [0., -1., 0.]])
 P_CAMARA = np.array([0.06, 0.0, 0.025])
 LAMBDA, K_CUELLO, TOL_PX = 3.0, 50.0, 2.0
-N_PROMEDIO = 10                                   # imágenes que se promedian para estimar la pelota
+N_PROMEDIO = 10                                   # images averaged to estimate the ball
 
-# caminata (parte 3): control cinemático HQP, motores en posición
-DT_M, N_SUB, KP_MOTOR = 0.01, 4, 0.3              # control a 100 Hz, simulación a 400 Hz
+# walking (part 3): HQP kinematic control, motors in position
+DT_M, N_SUB, KP_MOTOR = 0.01, 4, 0.3              # control at 100 Hz, simulation at 400 Hz
 T_SS, T_DS, ALTURA_PASO, ZC, NP = 0.5, 0.2, 0.03, 0.40, 100
-LARGO_MAX = 0.06                                  # paso más largo permitido [m]
+LARGO_MAX = 0.06                                  # longest allowed step [m]
 OMEGA = np.sqrt(mc.G/ZC)
 MEDIO_LARGO, MEDIO_ANCHO = 0.075, 0.022
 K_PIES, K_COM_M, K_VUELO, K_ORI, K_POST_M = 20.0, 10.0, 20.0, 10.0, 1.0
 K_XI, A_C = 2.0, 3.0
 TOL_HUELLA = 0.015
 
-# patada (partes 4 y 5): QP por torques a 500 Hz y golpe con iLQR
+# kick (parts 4 and 5): torque QP at 500 Hz and kick with iLQR
 DT = 1/500
 def pd(kp):
     return kp, 2*np.sqrt(kp)
@@ -92,15 +92,15 @@ V_GOLPE = 1.2
 N_ILQR, DT_ILQR, DQ_ILQR = 40, 0.01, 4.5
 Q_LIM = (np.array([-1.5, 0.2, -0.9]), np.array([1.5, 2.0, 0.75]))
 MARGEN_PISO = 0.01
-ADENTRO = 0.02                                    # el plan apunta 2 cm dentro de la pelota
-T_ENDEREZAR = 1.0                                 # al pasar a torques vuelve a la postura nominal [s]
+ADENTRO = 0.02                                    # the plan aims 2 cm inside the ball
+T_ENDEREZAR = 1.0                                 # when switching to torques it returns to the nominal posture [s]
 PUNTA = SOLE_OFFSET + [0.085, 0, 0.02]
 SUELA = [SOLE_OFFSET + [0.085, 0, 0], SOLE_OFFSET + [-0.09, 0, 0]]
-BOLA0_P5 = np.array([0.24, -0.03])               # dónde estaba la pelota en la patada de la parte 5
+BOLA0_P5 = np.array([0.24, -0.03])               # where the ball was in the kick of part 5
 
 
 # %% =========================================================================
-# 2. Robot, cámara y escena
+# 2. Robot, camera and scene
 # ============================================================================
 robot = HiRobot(use_gui=USE_GUI, gravedad=-9.81, dt_sim=DT_M/N_SUB)
 escena = vis.Escena(USE_GUI)
@@ -111,7 +111,7 @@ robot.fid["camara"] = robot.model.addFrame(pin.Frame("camara", robot.model.frame
                                                      robot.model.frames[fp].placement*pin.SE3(R_CAMARA, P_CAMARA),
                                                      pin.FrameType.OP_FRAME))
 robot.data = robot.model.createData()
-datos_cam = robot.model.createData()              # para el Jacobiano de la cámara, sin tocar robot.data
+datos_cam = robot.model.createData()              # for the camera Jacobian, without changing robot.data
 
 NOMBRES = robot.joint_names
 CUELLO = [NOMBRES.index("head_yaw_joint"), NOMBRES.index("head_pitch_joint")]
@@ -124,10 +124,10 @@ q0 = robot.pin_q_from_state(pos0, quat0, qj0)
 robot.update(q0)
 PIES = {"l": "l_sole", "r": "r_sole"}
 pies0 = {s: robot.pose(f).copy() for s, f in PIES.items()}
-BOLA_PIE = BOLA0_P5 - pies0["r"].translation[:2]  # pelota respecto del pie derecho al patear
+BOLA_PIE = BOLA0_P5 - pies0["r"].translation[:2]  # ball relative to the right foot at the kick
 R_torso0 = robot.pose("waist_yaw_link").rotation.copy()
 R_PELVIS = robot.pose("base_link").rotation.copy()
-COM0 = robot.com(q0)[0].copy()                    # CdM en la postura nominal
+COM0 = robot.com(q0)[0].copy()                    # CoM in the nominal posture
 q_min, q_max = robot.q_min.copy(), robot.q_max.copy()
 for s in "lr":
     q_min[robot.idx[f"{s}_hip_calf_joint"]] = 0.2
@@ -158,7 +158,7 @@ def inclinacion():
 
 
 class Reloj:
-    """ Con ventana, mantiene la animación en tiempo real """
+    """ With the window, keeps the animation in real time """
     def __init__(self):
         self.t0 = time.time()
 
@@ -170,7 +170,7 @@ class Reloj:
 
 
 # %% =========================================================================
-# 3. Visión (como en la parte 6)
+# 3. Vision (as in part 6)
 # ============================================================================
 def imagen(Mc):
     o, R = Mc.translation, Mc.rotation
@@ -180,7 +180,7 @@ def imagen(Mc):
 
 
 def detectar(rgb, Z):
-    """ Centroide (u, v) de la pelota roja, profundidad de su centro y n.º de píxeles (None si no está entera) """
+    """ Centroid (u, v) of the red ball, depth of its center and number of pixels (None if it is not whole) """
     r, g, b = (rgb[:, :, i].astype(int) for i in range(3))
     m = (r > 100) & (r > 2*g) & (r > 2*b)
     if m.sum() < 5 or m[0].any() or m[-1].any() or m[:, 0].any() or m[:, -1].any():
@@ -190,7 +190,7 @@ def detectar(rgb, Z):
 
 
 def ibvs(det, q):
-    """ dq_cuello = -lambda (L_s J_c)^+ e """
+    """ dq_neck = -lambda (L_s J_c)^+ e """
     u, v, Z, _ = det
     x, y = (u - CU)/F, (v - CV)/F
     L = np.array([[-1/Z, 0, x/Z, x*y, -(1 + x*x), y], [0, -1/Z, y/Z, 1 + y*y, -x*y, -x]])
@@ -199,7 +199,7 @@ def ibvs(det, q):
 
 
 def estimar(det, Mc):
-    """ Posición 3D de la pelota: p_c = Z [x, y, 1] en la cámara -> mundo """
+    """ 3D position of the ball: p_c = Z [x, y, 1] in the camera -> world """
     u, v, Z, _ = det
     return Mc.act(Z*np.array([(u - CU)/F, (v - CV)/F, 1.0]))
 
@@ -215,7 +215,7 @@ def marcar(img, uv, color, cruz=True, r=5):
 
 
 class Vision:
-    """ Cámara a 30 Hz: imagen, detección, velocidad IBVS del cuello y estimación 3D; guarda el registro """
+    """ 30 Hz camera: image, detection, IBVS neck velocity and 3D estimation; keeps the log """
     def __init__(self):
         self.t_cam, self.det, self.rgb, self.dq, self.p_est = 0.0, None, None, np.zeros(2), None
         self.log = {k: [] for k in ("t", "e", "err", "fase", "pitch", "ocluida")}
@@ -223,10 +223,10 @@ class Vision:
         self.ventana = None
         if USE_GUI:
             plt.ion()
-            fig, ax = plt.subplots(figsize=(5.6, 4.6), num="Camara de la cabeza del robot")
+            fig, ax = plt.subplots(figsize=(5.6, 4.6), num="Robot head camera")
             self.img = ax.imshow(np.zeros((ALTO, ANCHO, 3), np.uint8), extent=(0, ANCHO, ALTO, 0))
-            ax.plot(CU, CV, "+", color="lime", ms=22, mew=2, label="s* (centro)")
-            self.s, = ax.plot([], [], "o", mfc="none", mec="yellow", ms=14, mew=2, label="s (pelota detectada)")
+            ax.plot(CU, CV, "+", color="lime", ms=22, mew=2, label="s* (center)")
+            self.s, = ax.plot([], [], "o", mfc="none", mec="yellow", ms=14, mew=2, label="s (detected ball)")
             ax.legend(loc="lower left", fontsize=7)
             ax.set_xlabel("u [px]")
             ax.set_ylabel("v [px]")
@@ -234,15 +234,15 @@ class Vision:
             self.ventana, self.t_vent = fig, 0.0
 
     def actualizar(self, t, q, Mc, fase, seguir=True):
-        """ Si llegó una imagen nueva (30 Hz): detecta, calcula IBVS y estima. Devuelve True si hubo imagen """
+        """ If a new image arrived (30 Hz): detect, compute IBVS and estimate. Returns True if there was an image """
         if t < self.t_cam - 1e-9:
             return False
         self.t_cam += 1/FPS
         self.rgb, Z = imagen(Mc)
         self.det = detectar(self.rgb, Z)
         self.ocluida = self.det is not None and self.det[3] < 0.6*np.pi*(F*RADIO_BOLA/self.det[2])**2
-        if self.ocluida:                    # se ven muchos menos píxeles de los esperados a esa distancia:
-            self.det = None                 # algo la tapa (la pierna al patear) y el centroide no sirve
+        if self.ocluida:                    # far fewer pixels are seen than expected at that distance:
+            self.det = None                 # something covers it (the leg during the kick) and the centroid is not useful
         self.dq = ibvs(self.det, q) if (self.det is not None and seguir) else np.zeros(2)
         self.p_est = estimar(self.det, Mc) if self.det is not None else None
         e = np.hypot(self.det[0] - CU, self.det[1] - CV) if self.det is not None else np.nan
@@ -256,7 +256,7 @@ class Vision:
             self.t_vent = t
             self.img.set_data(self.rgb)
             self.s.set_data(*([self.det[0]], [self.det[1]]) if self.det is not None else ([], []))
-            self.texto.set_text("pelota tapada (no se usa)" if self.ocluida else "buscando la pelota..." if self.det is None else
+            self.texto.set_text("ball covered (not used)" if self.ocluida else "looking for the ball..." if self.det is None else
                                 f"error = ({self.det[0] - CU:+.0f}, {self.det[1] - CV:+.0f}) px   Z = {self.det[2]:.2f} m")
             self.ventana.canvas.draw_idle()
             self.ventana.canvas.flush_events()
@@ -276,7 +276,7 @@ def dibujar_estimacion(p_est, clave="est"):
 
 
 # %% =========================================================================
-# 4. Etapa 1: buscar la pelota y estimar su posición (de pie, motores en posición)
+# 4. Stage 1: find the ball and estimate its position (standing, motors in position)
 # ============================================================================
 def medir_m():
     bp, bq, qj, nu = robot.get_pybullet_state()
@@ -286,11 +286,11 @@ def medir_m():
 
 
 def buscar(vision, reloj):
-    """ Baja la cabeza; si no ve la pelota barre a los lados. Al verla la centra (IBVS) y promedia N imágenes """
+    """ Lower the head; if the ball is not visible, sweep sideways. Then center it (IBVS) and average N images """
     ctl.colocar_de_pie(robot, pos0, quat0, qj0, KP_MOTOR)
     qj_cmd = qj0.copy()
     estimaciones, t_vista, t_centrada = [], None, None
-    titulo = "1) Busqueda de la pelota con la camara de la cabeza"
+    titulo = "1) Search for the ball with the head camera"
     k = 0
     while len(estimaciones) < N_PROMEDIO:
         t = k*DT_M
@@ -307,10 +307,10 @@ def buscar(vision, reloj):
                     t_centrada = t if t_centrada is None else t_centrada
                     estimaciones.append(vision.p_est)
             if USE_GUI:
-                escena.cartel(titulo, "bajando la cabeza y barriendo..." if det is None else
-                              "pelota detectada: servocontrol visual (IBVS) la centra en la imagen",
-                              "" if det is None else f"error en la imagen {vision.log['e'][-1]:.1f} px  |  "
-                              f"estimando su posicion 3D ({len(estimaciones)} de {N_PROMEDIO} imagenes)",
+                escena.cartel(titulo, "lowering the head and sweeping..." if det is None else
+                              "ball detected: visual servoing (IBVS) centers it in the image",
+                              "" if det is None else f"image error {vision.log['e'][-1]:.1f} px  |  "
+                              f"estimating its 3D position ({len(estimaciones)} of {N_PROMEDIO} images)",
                               (0, 0.55, 0) if estimaciones else (0, 0, 0), x=0.3, z=1.1)
                 dibujar_estimacion(vision.p_est)
         qj_cmd[CUELLO] += DT_M*dq
@@ -319,28 +319,28 @@ def buscar(vision, reloj):
             p.stepSimulation()
         reloj.esperar(t)
         k += 1
-    escena.capturar("1) busca y centra la pelota")
-    vision.captura("1) imagen de la camara")
+    escena.capturar("1) finds and centers the ball")
+    vision.captura("1) camera image")
     return np.mean(estimaciones, axis=0), qj_cmd, t_vista, t_centrada, k*DT_M
 
 
 # %% =========================================================================
-# 5. Etapa 2: plan de pasos hacia la pelota y caminata mirándola (parte 3)
+# 5. Stage 2: step plan to the ball and walk while looking at it (part 3)
 # ============================================================================
 def planificar(p_bola):
-    """ Pasos para que la pelota quede delante del pie derecho como en la parte 5 (BOLA_PIE) """
-    D = p_bola[:2] - BOLA_PIE - pies0["r"].translation[:2]       # cuánto deben moverse los pies
-    n = int(np.ceil(D[0]/LARGO_MAX)) + 1                          # el último paso junta los pies
+    """ Steps that leave the ball in front of the right foot as in part 5 (BOLA_PIE) """
+    D = p_bola[:2] - BOLA_PIE - pies0["r"].translation[:2]       # how far the feet must move
+    n = int(np.ceil(D[0]/LARGO_MAX)) + 1                          # the last step brings the feet together
     largo = D[0]/(n - 1)
     laterales = [D[1]*min(1.0, (i + 1)/(n - 1)) for i in range(n)]
     plan = mc.PlanPasos(pies0["l"].translation[:2], pies0["r"].translation[:2], n_pasos=n, T_ss=T_SS, T_ds=T_DS,
                         largos=[largo]*(n - 1) + [0.0], laterales=laterales,
-                        pie_inicial="l" if D[1] > 0 else "r")      # hacia la izquierda: empieza el pie izquierdo
+                        pie_inicial="l" if D[1] > 0 else "r")      # to the left: the left foot starts
     return plan, D, n, largo
 
 
 def caminar(plan, qj_ini, vision, reloj, t_ini):
-    """ HQP de la parte 3 + control de balance mediante DCM; el cuello sigue la pelota (IBVS) """
+    """ HQP of part 3 + DCM balance control; the neck follows the ball (IBVS) """
     N = int(round((plan.T_total + 0.8)/DT_M))
     tc = np.minimum(DT_M*np.arange(N + NP), plan.T_total - 1e-9)
     zmp_ref = np.array([plan.zmp_ref(t) for t in tc])
@@ -352,10 +352,10 @@ def caminar(plan, qj_ini, vision, reloj, t_ini):
                        for i in range(2)], axis=1)
     fases_ss = [f for f in plan.fases if f["tipo"] == "ss"]
     huellas = [(f["vuelo"], f["destino"].copy(), escena.huella(f["destino"], PIE_LARGO, PIE_ANCHO, vis.GRIS)) for f in fases_ss]
-    bp, bq, qj = pos0.copy(), quat0.copy(), qj_ini.copy()            # modelo interno
+    bp, bq, qj = pos0.copy(), quat0.copy(), qj_ini.copy()            # internal model
     delta_c, p_filt, aterrizajes, i_h = np.zeros(2), None, [], 0
     log = {k: [] for k in ("t", "incl", "pies")}
-    titulo = "2) Patron de marcha (LIP + MPC) con control de balance (DCM)"
+    titulo = "2) Walking pattern (LIP + MPC) with balance control (DCM)"
     for k in range(N):
         t = k*DT_M
         bpm, bqm, qjm, num, qm = medir_m()
@@ -369,7 +369,7 @@ def caminar(plan, qj_ini, vision, reloj, t_ini):
         Mc = robot.pose("camara").copy()
         if vision.actualizar(t_ini + t, qm, Mc, "caminar"):
             dibujar_estimacion(vision.p_est)
-        # control de balance mediante DCM + admitancia del CdM (parte 3)
+        # balance control with the DCM + CoM admittance (part 3)
         kk = min(k, len(com_xy) - 1)
         z, dz = ctl.minimo_jerk(c_ini[2], ZC, t, 0.8)
         c_ref, dc_ref = np.r_[com_xy[kk, :, 0], z], np.r_[com_xy[kk, :, 1], dz]
@@ -378,7 +378,7 @@ def caminar(plan, qj_ini, vision, reloj, t_ini):
         p_d = np.clip(xi - dxi_ref/OMEGA + K_XI/OMEGA*(xi - xi_ref), zmp_min[kk], zmp_max[kk])
         d_dc = A_C*(p_filt - p_d)
         delta_c += DT_M*d_dc
-        # HQP: pies > CdM > pie en vuelo > torso > cuello (IBVS) > postura
+        # HQP: feet > CoM > swing foot > torso > neck (IBVS) > posture
         pos_f, vel_f, contacto = plan.pies(min(t, plan.T_total - 1e-9), ALTURA_PASO)
         q = robot.pin_q_from_state(bp, bq, qj)
         robot.update(q)
@@ -405,22 +405,22 @@ def caminar(plan, qj_ini, vision, reloj, t_ini):
         log["t"].append(t_ini + t)
         log["incl"].append(inclinacion())
         log["pies"].append(np.r_[pies_m["l"][:2], pies_m["r"][:2]])
-        if i_h < len(fases_ss) and t >= fases_ss[i_h]["t1"] + 0.05:      # ¿aterrizó sobre la huella?
+        if i_h < len(fases_ss) and t >= fases_ss[i_h]["t1"] + 0.05:      # did it land on the footprint?
             lado, xy, h = huellas[i_h]
             aterrizajes.append(np.linalg.norm(pies_m[lado][:2] - xy))
             escena.color(h, vis.VERDE if aterrizajes[-1] < TOL_HUELLA else vis.NARANJA)
             i_h += 1
         if USE_GUI and k % 5 == 0:
             f = plan.fase(t)
-            fase = "doble apoyo" if f["tipo"] == "ds" else f"paso {fases_ss.index(f) + 1} de {len(fases_ss)}"
-            escena.cartel(titulo, f"{fase}  |  la cabeza sigue la pelota (IBVS)",
-                          f"huellas en verde: {sum(e < TOL_HUELLA for e in aterrizajes)} de {len(aterrizajes)}  |  "
-                          f"inclinacion {log['incl'][-1]:.1f} grados", (0, 0, 0.6), x=c[0] + 0.2, z=1.1)
-        if k % 5 == 0:                                       # la cámara de la escena acompaña al robot
+            fase = "double support" if f["tipo"] == "ds" else f"step {fases_ss.index(f) + 1} of {len(fases_ss)}"
+            escena.cartel(titulo, f"{fase}  |  the head follows the ball (IBVS)",
+                          f"green footprints: {sum(e < TOL_HUELLA for e in aterrizajes)} of {len(aterrizajes)}  |  "
+                          f"tilt {log['incl'][-1]:.1f} degrees", (0, 0, 0.6), x=c[0] + 0.2, z=1.1)
+        if k % 5 == 0:                                       # the scene camera follows the robot
             escena.camara(1.7, 50, -20, [c[0] + 0.25, 0.0, 0.35])
         if abs(t - plan.T_total/2) < DT_M/2:
-            escena.capturar("2) camina mirando la pelota")
-            vision.captura("2) imagen al caminar")
+            escena.capturar("2) walks looking at the ball")
+            vision.captura("2) image while walking")
         reloj.esperar(t_ini + t)
     _, _, qj_fin, _, _ = medir_m()
     L = {k: np.array(v) for k, v in log.items()}
@@ -429,10 +429,10 @@ def caminar(plan, qj_ini, vision, reloj, t_ini):
 
 
 # %% =========================================================================
-# 6. Etapa 3: control por torques, plan offline del golpe (iLQR) y patada (partes 4 y 5)
+# 6. Stage 3: torque control, offline plan of the kick (iLQR) and kick (parts 4 and 5)
 # ============================================================================
 def postura_prevista(cd, q_post, c_obj):
-    """ Cinemática inversa (como en la parte 5): pose de la pelvis en apoyo simple, antes de moverse """
+    """ Inverse kinematics (as in part 5): pelvis pose in single support, before moving """
     m, d = robot.model, robot.data
     fid = robot.fid["l_sole"]
     pin.framesForwardKinematics(m, d, cd.q)
@@ -455,8 +455,8 @@ def postura_prevista(cd, q_post, c_obj):
 
 
 def patear(qj_ini, vision, reloj, t_ini):
-    titulo = "3) Patada al arco: control por torques (QP de cuerpo completo) + golpe optimo (iLQR)"
-    p.setPhysicsEngineParameter(fixedTimeStep=DT)           # el control por torques corre a 500 Hz
+    titulo = "3) Kick into the goal: torque control (whole-body QP) + optimal kick (iLQR)"
+    p.setPhysicsEngineParameter(fixedTimeStep=DT)           # torque control runs at 500 Hz
     dyn.preparar_torque(robot)
     cd = dyn.ControlDinamico(robot)
     cd.dq_max = robot.dq_max
@@ -472,15 +472,15 @@ def patear(qj_ini, vision, reloj, t_ini):
         p.stepSimulation()
 
     medir()
-    c_cam = cd.c.copy()                                     # CdM al terminar de caminar (más agachado)
-    c0 = np.r_[c_cam[:2], COM0[2]]                          # se endereza a la altura de la parte 5
+    c_cam = cd.c.copy()                                     # CoM at the end of the walk (lower)
+    c0 = np.r_[c_cam[:2], COM0[2]]                          # it rises to the height of part 5
     pies_ini = {s: cd.marco(s)[0].translation.copy() for s in ("l_sole", "r_sole")}
     c_apoyo = np.array([pies_ini["l_sole"][0], pies_ini["l_sole"][1] - 0.005, c0[2]])
     q_post = qj0.copy()
     q_post[NOMBRES.index("r_hip_roll_joint")] = ROLL_PATADA
     log = {k: [] for k in ("t", "fase", "punta", "punta_plan", "bola", "incl", "c")}
-    escena.camara(2.3, 40, -22, [BOLA[0] + 0.5, BOLA[1], 0.2])     # robot, pelota y arco
-    # ---- a) de pie con torques: se endereza (postura de la parte 5) y vuelve a estimar la pelota de cerca ----
+    escena.camara(2.3, 40, -22, [BOLA[0] + 0.5, BOLA[1], 0.2])     # robot, ball and goal
+    # ---- a) standing with torques: it rises (posture of part 5) and estimates the ball again from close ------
     estimaciones, k = [], 0
     while len(estimaciones) < N_PROMEDIO:
         t = k*DT
@@ -495,17 +495,17 @@ def patear(qj_ini, vision, reloj, t_ini):
               cd.tarea_articulaciones(CUELLO, K_CUELLO*(vision.dq - cd.dqj[CUELLO]), PESO["cuello"])])
         log_paso(log, t_ini + t, "medir", cd, np.full(3, np.nan), np.full(3, np.nan))
         if USE_GUI and k % 10 == 0:
-            escena.cartel(titulo, "cambio a control por torques: se endereza y vuelve a estimar la pelota de cerca",
-                          f"{len(estimaciones)} de {N_PROMEDIO} imagenes", x=BOLA[0], z=1.0)
+            escena.cartel(titulo, "switch to torque control: it rises and estimates the ball again from close",
+                          f"{len(estimaciones)} of {N_PROMEDIO} images", x=BOLA[0], z=1.0)
         reloj.esperar(t_ini + t)
         k += 1
     t_med = k*DT
     p_bola = np.mean(estimaciones, axis=0)
     cambio = np.linalg.norm(np.array(log["c"])[:, :2] - c0[:2], axis=1).max()
     q_pie = qj0
-    # ---- b) plan offline del golpe (el robot espera de pie) ----
+    # ---- b) offline plan of the kick (the robot waits standing) ----
     if USE_GUI:
-        escena.cartel(titulo, "Planificacion offline: se optimiza el golpe con iLQR hacia la pelota estimada", "", x=BOLA[0], z=1.0)
+        escena.cartel(titulo, "Offline planning: the kick is optimized with iLQR towards the estimated ball", "", x=BOLA[0], z=1.0)
     modelo = pin.buildModelFromUrdf(URDF_PATH)
     q_resto = pin.neutral(modelo)
     for i, n in enumerate(NOMBRES):
@@ -525,9 +525,9 @@ def patear(qj_ini, vision, reloj, t_ini):
         corrimiento = -(pin.centerOfMass(robot.model, robot.data, q_fin) - pin.centerOfMass(robot.model, robot.data, q_prev))
         corrimiento[2] = 0.0
     t_ilqr = time.perf_counter() - t0
-    print(f"3) plan offline del golpe: iLQR en {t_ilqr:.1f} s, error {1000*hist[-1, 0]:.1f} mm")
+    print(f"3) offline kick plan: iLQR in {t_ilqr:.1f} s, error {1000*hist[-1, 0]:.1f} mm")
     medir()
-    # ---- c) patada (como en la parte 5) ----
+    # ---- c) kick (as in part 5) ------------
     T_ASENT, T_PESO, T_LEV, T_ESP, T_FRENO, T_BAJA, T_VUELTA = 0.3, 1.2, 0.8, 0.3, 0.4, 1.0, 1.0
     t_lev = t_med + T_ASENT + T_PESO
     fase, t_pat, t_golpe, v_golpe, gol, cap = "asentar", None, None, None, None, set()
@@ -596,23 +596,23 @@ def patear(qj_ini, vision, reloj, t_ini):
                 escena.color(b, vis.VERDE if gol else vis.ROJO)
         log_paso(log, t_ini + t, fase, cd, Mb.act(L_ilqr.punto(cd.qj[PIERNA])[0]), punta_plan)
         if fase == "esperar" and "atras" not in cap:
-            vision.captura("3) imagen con la pierna atras")
+            vision.captura("3) image with the leg back")
             cap.add("atras")
         if t_golpe is not None and t >= t_golpe + 0.02 and "golpe" not in cap:
-            escena.capturar("3) golpe (iLQR)")
+            escena.capturar("3) kick (iLQR)")
             cap.add("golpe")
         if gol is not None and pos_b[0] > ARCO_X + 0.1 and "gol" not in cap:
-            escena.capturar("GOL" if gol else "afuera")
-            vision.captura("imagen: sigue la pelota")
+            escena.capturar("GOAL" if gol else "missed")
+            vision.captura("image: follows the ball")
             cap.add("gol")
         if USE_GUI and k % 10 == 0:
-            texto = {"asentar": "Doble apoyo (plan offline listo)", "peso": "Doble apoyo: pasa el peso al pie izquierdo",
-                     "levantar": "Apoyo simple: lleva la pierna derecha atras", "esperar": "Apoyo simple: listo para patear",
-                     "patear": "Golpe: sigue la trayectoria optima del iLQR", "frenar": "Frena la pierna",
-                     "bajar": "Apoya el pie derecho", "volver": "Doble apoyo: la cabeza sigue la pelota"}[fase]
-            info = (("GOL !!" if gol else "afuera") if gol is not None else
-                    f"pelota a {ARCO_X - pos_b[0]:.2f} m del arco" if t_golpe else
-                    f"iLQR: error del plan {1000*hist[-1, 0]:.0f} mm")
+            texto = {"asentar": "Double support (offline plan ready)", "peso": "Double support: shifts the weight to the left foot",
+                     "levantar": "Single support: moves the right leg back", "esperar": "Single support: ready to kick",
+                     "patear": "Kick: follows the optimal iLQR trajectory", "frenar": "Stops the leg",
+                     "bajar": "Puts the right foot down", "volver": "Double support: the head follows the ball"}[fase]
+            info = (("GOAL !!" if gol else "missed") if gol is not None else
+                    f"ball at {ARCO_X - pos_b[0]:.2f} m from the goal" if t_golpe else
+                    f"iLQR: plan error {1000*hist[-1, 0]:.0f} mm")
             escena.cartel(titulo, texto, info, (0, 0.55, 0) if gol else (0, 0, 0), x=BOLA[0], z=1.0)
         reloj.esperar(t_ini + t)
         k += 1
@@ -628,7 +628,7 @@ def log_paso(log, t, fase, cd, punta, punta_plan):
 
 
 # %% =========================================================================
-# 7. Misión completa
+# 7. Full mission
 # ============================================================================
 video = vis.iniciar_video(os.path.join(RESULTADOS, "mision.mp4")) if GRABAR else None
 escena.camara(1.7, 50, -20, [0.3, 0.0, 0.35])
@@ -637,56 +637,56 @@ vision = Vision()
 t_real = time.time()
 p_lejos, qj_cmd, t_vista, t_centrada, t_fin1 = buscar(vision, reloj)
 plan, D, n_pasos, largo = planificar(p_lejos)
-print(f"1) pelota vista a los {t_vista:.2f} s, centrada a los {t_centrada:.2f} s; estimada en {np.round(p_lejos, 3)} "
+print(f"1) ball seen after {t_vista:.2f} s, centered after {t_centrada:.2f} s; estimated at {np.round(p_lejos, 3)} "
       f"(real {BOLA}, error {1000*np.linalg.norm(p_lejos - BOLA):.1f} mm)")
-print(f"2) plan: {n_pasos} pasos de {100*largo:.1f} cm, {100*D[1]:+.1f} cm de costado, {plan.T_total:.1f} s")
+print(f"2) plan: {n_pasos} steps of {100*largo:.1f} cm, {100*D[1]:+.1f} cm sideways, {plan.T_total:.1f} s")
 Lc, qj_fin, t_fin2 = caminar(plan, qj_cmd, vision, reloj, t_fin1)
 robot.update(robot.pin_q_from_state(*robot.get_pybullet_state()[:3]))
 pie_r = robot.pose("r_sole").translation.copy()
-ubicacion = BOLA[:2] - pie_r[:2] - BOLA_PIE                           # error de ubicación para patear
-print(f"2) caminata: huellas {(Lc['aterrizajes'] < TOL_HUELLA).sum()} de {len(Lc['aterrizajes'])}; "
-      f"error de ubicación respecto de la pelota {np.round(1000*ubicacion, 1)} mm")
+ubicacion = BOLA[:2] - pie_r[:2] - BOLA_PIE                           # position error for the kick
+print(f"2) walk: footprints {(Lc['aterrizajes'] < TOL_HUELLA).sum()} of {len(Lc['aterrizajes'])}; "
+      f"position error relative to the ball {np.round(1000*ubicacion, 1)} mm")
 Lp = patear(qj_fin, vision, reloj, t_fin2)
 vis.detener_video(video)
 if vision.ventana is not None:
     plt.close(vision.ventana)
     plt.ioff()
-print(f"Tiempo de simulación: {time.time() - t_real:.0f} s")
+print(f"Simulation time: {time.time() - t_real:.0f} s")
 
 
 # %% =========================================================================
-# 8. Resultados
+# 8. Results
 # ============================================================================
 V = {k: np.array(v) for k, v in vision.log.items()}
 camina = V["fase"] == "caminar"
 filas = [
-    ("1) busca y centra la pelota (IBVS)", f"|e| < {TOL_PX:.0f} px",
-     f"la ve a los {t_vista:.2f} s, centrada a los {t_centrada:.2f} s; estimación 3D (promedio de {N_PROMEDIO} imágenes) "
-     f"con error {1000*np.linalg.norm(p_lejos - BOLA):.1f} mm a {np.linalg.norm(p_lejos[:2]):.2f} m", t_centrada is not None, np.nan),
-    ("2) plan de pasos con la visión", "pie derecho detrás de la pelota",
-     f"{n_pasos} pasos de {100*largo:.1f} cm y {100*D[1]:+.1f} cm de costado ({plan.T_total:.1f} s)", True, np.nan),
-    ("2) caminata mirando la pelota", "huellas < 1.5 cm, sin perderla",
-     f"huellas {(Lc['aterrizajes'] < TOL_HUELLA).sum()} de {len(Lc['aterrizajes'])} (máx {100*Lc['aterrizajes'].max():.1f} cm); "
-     f"inclinación máx {Lc['incl'].max():.1f}°; imágenes sin pelota: {np.isnan(V['e'][camina]).sum()} de {camina.sum()}",
+    ("1) finds and centers the ball (IBVS)", f"|e| < {TOL_PX:.0f} px",
+     f"seen after {t_vista:.2f} s, centered after {t_centrada:.2f} s; 3D estimation (mean of {N_PROMEDIO} images) "
+     f"with error {1000*np.linalg.norm(p_lejos - BOLA):.1f} mm at {np.linalg.norm(p_lejos[:2]):.2f} m", t_centrada is not None, np.nan),
+    ("2) step plan from vision", "right foot behind the ball",
+     f"{n_pasos} steps of {100*largo:.1f} cm and {100*D[1]:+.1f} cm sideways ({plan.T_total:.1f} s)", True, np.nan),
+    ("2) walk looking at the ball", "footprints < 1.5 cm, ball in view",
+     f"footprints {(Lc['aterrizajes'] < TOL_HUELLA).sum()} of {len(Lc['aterrizajes'])} (max {100*Lc['aterrizajes'].max():.1f} cm); "
+     f"max tilt {Lc['incl'].max():.1f}°; images without the ball: {np.isnan(V['e'][camina]).sum()} of {camina.sum()}",
      (Lc["aterrizajes"] < TOL_HUELLA).all() and not np.isnan(V["e"][camina]).any(), np.nan),
-    ("2) ubicación final para patear", f"error < {100*ADENTRO:.0f} cm",
-     f"pelota respecto del pie derecho: error ({1000*ubicacion[0]:+.0f}, {1000*ubicacion[1]:+.0f}) mm",
+    ("2) final position for the kick", f"error < {100*ADENTRO:.0f} cm",
+     f"ball relative to the right foot: error ({1000*ubicacion[0]:+.0f}, {1000*ubicacion[1]:+.0f}) mm",
      np.abs(ubicacion).max() < ADENTRO, np.nan),
-    ("3) cambio a control por torques", "sin perder el equilibrio",
-     f"el CdM se mueve {1000*Lp['cambio']:.1f} mm al cambiar; pelota estimada de cerca con error "
+    ("3) switch to torque control", "without losing balance",
+     f"the CoM moves {1000*Lp['cambio']:.1f} mm at the switch; ball estimated from close with error "
      f"{1000*np.linalg.norm(Lp['p_bola'] - BOLA):.1f} mm", Lp["cambio"] < 0.01, np.nan),
-    ("3) patada al arco (iLQR)", "golpear y meter GOL",
-     f"plan {1000*Lp['hist'][-1, 0]:.1f} mm en {Lp['t_ilqr']:.0f} s; " +
-     (f"golpe a {Lp['t_golpe'] - Lp['t_pat']:.2f} s (plan {N_ILQR*DT_ILQR:.2f}) a {Lp['v_golpe']:.2f} m/s; " if Lp["t_golpe"] else "no toca la pelota; ") +
-     f"{'GOL' if Lp['gol'] else 'sin gol'}; inclinación máx {Lp['incl'].max():.1f}°", Lp["gol"], 100*max(USO)),
+    ("3) kick into the goal (iLQR)", "hit the ball and score",
+     f"plan {1000*Lp['hist'][-1, 0]:.1f} mm in {Lp['t_ilqr']:.0f} s; " +
+     (f"impact after {Lp['t_golpe'] - Lp['t_pat']:.2f} s (plan {N_ILQR*DT_ILQR:.2f}) at {Lp['v_golpe']:.2f} m/s; " if Lp["t_golpe"] else "does not touch the ball; ") +
+     f"{'GOAL' if Lp['gol'] else 'no goal'}; max tilt {Lp['incl'].max():.1f}°", Lp["gol"], 100*max(USO)),
 ]
-print("\n=== Resultados de la misión (medidos en la simulación) ===")
-print(f"{'etapa':38s} {'qué se pide':32s} {'resultado':112s} {'cumple':>7s} {'torque máx [%]':>15s}")
+print("\n=== Mission results (measured in simulation) ===")
+print(f"{'stage':38s} {'requirement':32s} {'result':112s} {'pass':>7s} {'max torque [%]':>15s}")
 for nombre, pide, res, ok, uso in filas:
-    print(f"{nombre:38s} {pide:32s} {res:112s} {'SI' if ok else 'NO':>7s} {'' if np.isnan(uso) else f'{uso:.0f}':>15s}")
+    print(f"{nombre:38s} {pide:32s} {res:112s} {'YES' if ok else 'NO':>7s} {'' if np.isnan(uso) else f'{uso:.0f}':>15s}")
 
-# Gráficas: cada panel responde una pregunta; la línea de referencia dice dónde debe quedar la curva
-ETAPAS = [(0, t_fin1, "1) buscar", "0.92"), (t_fin1, t_fin2, "2) caminar", "0.85"), (t_fin2, Lp["t"][-1], "3) patear", "0.78")]
+# Plots: each panel answers one question; the reference line shows where the curve must be
+ETAPAS = [(0, t_fin1, "1) search", "0.92"), (t_fin1, t_fin2, "2) walk", "0.85"), (t_fin2, Lp["t"][-1], "3) kick", "0.78")]
 def etapas(a, texto=True):
     for t0_, t1_, nombre, col in ETAPAS:
         a.axvspan(t0_, t1_, color=col, zorder=0)
@@ -695,86 +695,86 @@ def etapas(a, texto=True):
 
 fig, ax = plt.subplots(3, 2, figsize=(13, 11))
 ax = ax.ravel()
-# a) error en la imagen
+# a) image error
 etapas(ax[0])
-ax[0].plot(V["t"], V["e"], "C0", label="|e| = |s - s*| medido")
-ax[0].axhline(TOL_PX, color="g", ls="--", label=f"tolerancia {TOL_PX:.0f} px")
+ax[0].plot(V["t"], V["e"], "C0", label="|e| = |s - s*| measured")
+ax[0].axhline(TOL_PX, color="g", ls="--", label=f"tolerance {TOL_PX:.0f} px")
 lim = V["pitch"] >= robot.q_max[CUELLO[1]] - 0.02
-ax[0].plot(V["t"][lim], V["e"][lim], "r.", ms=3, label="cuello en su límite (no puede bajar más)")
+ax[0].plot(V["t"][lim], V["e"][lim], "r.", ms=3, label="neck at its limit (it cannot go lower)")
 for t_o in V["t"][V["ocluida"]]:
     ax[0].axvline(t_o, color="m", lw=0.6, alpha=0.6)
-ax[0].plot([], [], "m-", lw=0.6, label="pelota tapada por la pierna (imagen descartada)")
+ax[0].plot([], [], "m-", lw=0.6, label="ball covered by the leg (image discarded)")
 ax[0].set_ylim(0, 65)
 ax[0].set_xlabel("t [s]")
-ax[0].set_ylabel("error en la imagen [px]")
-ax[0].set_title("¿La cámara encuentra la pelota y la mantiene centrada (IBVS)?\n"
-                "Bajo la verde, salvo cuando el cuello llega a su límite", loc="left", fontsize=10)
-# b) error de la estimación 3D
+ax[0].set_ylabel("image error [px]")
+ax[0].set_title("Does the camera find the ball and keep it centered (IBVS)?\n"
+                "Below the green line, except when the neck reaches its limit", loc="left", fontsize=10)
+# b) 3D estimation error
 etapas(ax[1])
-ax[1].plot(V["t"], V["err"], "C0", label="|p estimada - p real|")
-ax[1].axhline(1000*ADENTRO, color="g", ls="--", label=f"tolerancia del golpe ({100*ADENTRO:.0f} cm)")
+ax[1].plot(V["t"], V["err"], "C0", label="|estimated p - real p|")
+ax[1].axhline(1000*ADENTRO, color="g", ls="--", label=f"kick tolerance ({100*ADENTRO:.0f} cm)")
 ax[1].set_ylim(0, 30)
 ax[1].set_xlabel("t [s]")
-ax[1].set_ylabel("error de estimación [mm]")
-ax[1].set_title("¿La posición 3D de la pelota (p = Z [x, y, 1]) es correcta?\n"
-                "Debe quedar bajo la verde (los pasos y el golpe se planifican con ella)", loc="left", fontsize=10)
-# c) vista de arriba: huellas, pies, pelota y arco
+ax[1].set_ylabel("estimation error [mm]")
+ax[1].set_title("Is the 3D position of the ball (p = Z [x, y, 1]) correct?\n"
+                "It must stay below the green line (steps and kick are planned with it)", loc="left", fontsize=10)
+# c) top view: footprints, feet, ball and goal
 for s, xy in Lc["huellas"]:
     ax[2].add_patch(plt.Rectangle((xy[0] - PIE_LARGO/2, xy[1] - PIE_ANCHO/2), PIE_LARGO, PIE_ANCHO, fill=False, ec="0.5"))
-ax[2].plot(Lc["pies"][:, 0], Lc["pies"][:, 1], "C0", lw=1, label="pie izquierdo (medido)")
-ax[2].plot(Lc["pies"][:, 2], Lc["pies"][:, 3], "C1", lw=1, label="pie derecho (medido)")
-ax[2].plot(*p_lejos[:2], "bx", ms=10, mew=2, label="pelota estimada desde lejos")
-ax[2].plot(Lp["bola"][:, 0], Lp["bola"][:, 1], "r-", lw=1.5, label="pelota (después del golpe)")
+ax[2].plot(Lc["pies"][:, 0], Lc["pies"][:, 1], "C0", lw=1, label="left foot (measured)")
+ax[2].plot(Lc["pies"][:, 2], Lc["pies"][:, 3], "C1", lw=1, label="right foot (measured)")
+ax[2].plot(*p_lejos[:2], "bx", ms=10, mew=2, label="ball estimated from far")
+ax[2].plot(Lp["bola"][:, 0], Lp["bola"][:, 1], "r-", lw=1.5, label="ball (after the kick)")
 ax[2].add_patch(plt.Circle(BOLA[:2], RADIO_BOLA, color="r", alpha=0.4))
-ax[2].plot([ARCO_X, ARCO_X], [y0, y1], "g-", lw=4, label="arco")
-ax[2].plot(Lc["com_xy"][:, 0, 0], Lc["com_xy"][:, 1, 0], "k--", lw=0.8, label="CdM planificado (MPC)")
+ax[2].plot([ARCO_X, ARCO_X], [y0, y1], "g-", lw=4, label="goal")
+ax[2].plot(Lc["com_xy"][:, 0, 0], Lc["com_xy"][:, 1, 0], "k--", lw=0.8, label="planned CoM (MPC)")
 ax[2].set_aspect("equal")
 ax[2].set_xlim(-0.15, ARCO_X + 0.15)
 ax[2].set_xlabel("x [m]")
 ax[2].set_ylabel("y [m]")
-ax[2].set_title("¿Camina hasta la pelota y la mete en el arco? (vista de arriba)\n"
-                "Huellas grises = plan; la línea roja debe cruzar el arco verde", loc="left", fontsize=10)
-# d) ubicación final para patear
-ax[3].add_patch(plt.Rectangle((-100*ADENTRO, -100*ADENTRO), 200*ADENTRO, 200*ADENTRO, color="g", alpha=0.2, label=f"tolerancia ±{100*ADENTRO:.0f} cm"))
-ax[3].plot(0, 0, "k+", ms=20, mew=2, label="ubicación ideal (la de la parte 5)")
-ax[3].plot(100*ubicacion[0], 100*ubicacion[1], "C3o", ms=10, label="ubicación lograda")
+ax[2].set_title("Does it walk to the ball and score? (top view)\n"
+                "Gray footprints = plan; the red line must cross the green goal", loc="left", fontsize=10)
+# d) final position for the kick
+ax[3].add_patch(plt.Rectangle((-100*ADENTRO, -100*ADENTRO), 200*ADENTRO, 200*ADENTRO, color="g", alpha=0.2, label=f"tolerance ±{100*ADENTRO:.0f} cm"))
+ax[3].plot(0, 0, "k+", ms=20, mew=2, label="ideal position (that of part 5)")
+ax[3].plot(100*ubicacion[0], 100*ubicacion[1], "C3o", ms=10, label="achieved position")
 err_est = 100*(p_lejos[:2] - BOLA[:2])
-ax[3].plot(-err_est[0], -err_est[1], "bx", ms=10, mew=2, label="error que aporta la estimación desde lejos")
+ax[3].plot(-err_est[0], -err_est[1], "bx", ms=10, mew=2, label="error added by the estimation from far")
 ax[3].set_xlim(-3, 3)
 ax[3].set_ylim(-3, 3)
 ax[3].set_aspect("equal")
-ax[3].set_xlabel("error en x [cm]")
-ax[3].set_ylabel("error en y [cm]")
-ax[3].set_title("¿Quedó bien ubicado para patear?\n"
-                "El punto rojo debe caer en el cuadro verde", loc="left", fontsize=10)
-# e) golpe: pie medido vs trayectoria óptima (vista lateral)
+ax[3].set_xlabel("error in x [cm]")
+ax[3].set_ylabel("error in y [cm]")
+ax[3].set_title("Is it well placed for the kick?\n"
+                "The red dot must fall in the green square", loc="left", fontsize=10)
+# e) kick: measured foot vs optimal trajectory (side view)
 v = np.isin(Lp["fase"], ["patear", "frenar"])
-ax[4].plot(100*Lp["punta_plan"][:, 0], 100*Lp["punta_plan"][:, 2], "k--", lw=1.5, label="trayectoria óptima (iLQR)")
-ax[4].plot(100*Lp["punta"][v, 0], 100*Lp["punta"][v, 2], "C0", label="punta del pie, medida")
-ax[4].add_patch(plt.Circle((100*BOLA[0], 100*BOLA[2]), 100*RADIO_BOLA, color="r", alpha=0.4, label="pelota"))
-ax[4].axhline(100*MARGEN_PISO, color="r", ls=":", label="piso + margen")
+ax[4].plot(100*Lp["punta_plan"][:, 0], 100*Lp["punta_plan"][:, 2], "k--", lw=1.5, label="optimal trajectory (iLQR)")
+ax[4].plot(100*Lp["punta"][v, 0], 100*Lp["punta"][v, 2], "C0", label="toe, measured")
+ax[4].add_patch(plt.Circle((100*BOLA[0], 100*BOLA[2]), 100*RADIO_BOLA, color="r", alpha=0.4, label="ball"))
+ax[4].axhline(100*MARGEN_PISO, color="r", ls=":", label="ground + margin")
 ax[4].set_aspect("equal")
 ax[4].set_xlabel("x [cm]")
 ax[4].set_ylabel("z [cm]")
-ax[4].set_title("¿El pie sigue la trayectoria óptima hasta la pelota?\n(vista lateral; plan hecho con la pelota estimada)", loc="left", fontsize=10)
-# f) equilibrio en toda la misión
+ax[4].set_title("Does the foot follow the optimal trajectory to the ball?\n(side view; plan made with the estimated ball)", loc="left", fontsize=10)
+# f) balance during the whole mission
 etapas(ax[5])
-ax[5].plot(Lc["t"], Lc["incl"], "C0", label="inclinación del cuerpo")
+ax[5].plot(Lc["t"], Lc["incl"], "C0", label="body tilt")
 ax[5].plot(Lp["t"], Lp["incl"], "C0")
-ax[5].axhline(10, color="r", ls="--", label="10° (cerca de caerse)")
+ax[5].axhline(10, color="r", ls="--", label="10° (close to falling)")
 ax[5].set_ylim(0, 12)
 ax[5].set_xlabel("t [s]")
 ax[5].set_ylabel("[°]")
-ax[5].set_title("¿Se mantiene en equilibrio toda la misión?\nDebe quedar lejos de la línea roja", loc="left", fontsize=10)
+ax[5].set_title("Does it keep its balance during the whole mission?\nIt must stay far from the red line", loc="left", fontsize=10)
 for a, loc in zip(ax, ["upper right", "center left", "upper right", "upper right", "upper left", "center right"]):
     a.grid(True, alpha=0.4)
     a.legend(loc=loc, fontsize=7, bbox_to_anchor=(1.0, 0.9) if a is ax[0] else None)
-fig.suptitle("Misión de fútbol: ver (servocontrol visual) -> caminar (MPC + DCM) -> patear (QP por torques + iLQR)")
+fig.suptitle("Soccer mission: see (visual servoing) -> walk (MPC + DCM) -> kick (torque QP + iLQR)")
 fig.tight_layout()
 fig.savefig(os.path.join(RESULTADOS, "mision_resultados.png"), dpi=110)
 escena.guardar_capturas(os.path.join(RESULTADOS, "mision_capturas.png"),
-                        "Misión de fútbol: escena y lo que ve la cámara del robot", columnas=4)
-print("Figuras guardadas en", RESULTADOS)
+                        "Soccer mission: scene and view of the robot camera", columnas=4)
+print("Figures saved in", RESULTADOS)
 if USE_GUI:
     plt.show()
 robot.desconectar()

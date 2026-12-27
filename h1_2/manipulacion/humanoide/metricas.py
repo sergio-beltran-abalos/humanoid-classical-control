@@ -1,6 +1,6 @@
-"""Registro de la simulación y evaluación de cada prueba.
+"""Simulation log and evaluation of each trial.
 
-Guarda las mediciones en un .npz y los criterios de aceptación en un .json.
+Saves the measurements in a .npz and the acceptance criteria in a .json.
 """
 
 import json
@@ -13,7 +13,7 @@ from .diagnostico import error_alineado, estadisticas_articulares, generar_diagn
 
 
 def guardar_npz_atomico(destino, **datos):
-    """Guarda el .npz en un archivo temporal y luego reemplaza el anterior."""
+    """Save the .npz in a temporary file and then replace the previous one."""
     destino = Path(destino)
     temporal = None
     try:
@@ -48,7 +48,7 @@ def duracion_maxima(mascara, dt):
 
 
 def metricas_agarre(a, inicio, fin, dt, umbral_contacto_N=1.0):
-    """Movimiento de la caja en las manos y pérdidas de contacto, sin contar la entrega."""
+    """Box motion in the hands and contact losses, not counting the delivery."""
     ids = np.flatnonzero(
         (a['t'] >= inicio) & (a['t'] < fin) & np.all(np.isfinite(a['caja_rel_xyz']), axis=1)
     )
@@ -104,7 +104,7 @@ class RegistroFisico:
         )
         fila['cop_piso_xy'] = np.asarray(cop) if cop is not None else np.full(2, np.nan)
         fila['fuerza_normal_piso_N'] = fn_piso
-        # CoP y polígono de soporte del mismo paso de simulación.
+        # CoP and support polygon of the same simulation step.
         from .modelo import rectangulo_pie, envolvente_convexa, margen_en_poligono
 
         poses = [robot.sole_pose(f) for f in 'LR']
@@ -128,7 +128,7 @@ class RegistroFisico:
                 if np.any(activos)
                 else []
             )
-            # Si el robot toca el piso con otra parte, el polígono de los pies no es válido.
+            # If the robot touches the ground with another part, the foot polygon is not valid.
             fila[clave] = margen_en_poligono(cop, poligono) if not ajenos else np.nan
         fila.update(robot.medicion_objeto())
         piernas = getattr(robot, 'control_piernas', None)
@@ -139,7 +139,7 @@ class RegistroFisico:
             else np.full((2, 6), np.nan)
         )
         dinamico = getattr(robot, 'control_dinamico', None)
-        # El residual del QP solo comprueba sus ecuaciones, no el movimiento del robot.
+        # The QP residual only checks its equations, not the robot motion.
         sol = dinamico.ultimo if dinamico is not None else None
         fila['wbc_residual_qp_base'] = (
             sol['residual_dinamica'][:6].copy() if sol else np.full(6, np.nan)
@@ -170,8 +170,8 @@ def evaluar_entrega(robot, caja, superficie, destino, yaw_destino, tolerancia=0.
     masa = p.getDynamicsInfo(caja, -1, physicsClientId=robot.client)[0]
     err = float(np.linalg.norm(np.asarray(pos) - destino))
     incl = float(np.arccos(np.clip(R[2, 2], -1, 1)))
-    # El contacto debe sostener al menos la mitad del peso y la caja estar casi
-    # en reposo. El error 3D limita también su ubicación sobre la superficie.
+    # The contact must hold at least half of the weight and the box must be almost at
+    # rest. The 3D error also limits its position on the surface.
     contacto = fn >= 0.5 * masa * 9.81
     reposo = np.linalg.norm(v) <= 0.05 and np.linalg.norm(w) <= 0.2
     ok = (
@@ -218,7 +218,7 @@ def guardar_evaluacion(
     carpeta.mkdir(parents=True, exist_ok=True)
     a = robot.registro.arrays()
     if not a:
-        raise ValueError('No hay registro físico')
+        raise ValueError('There is no physics log')
     guardar_npz_atomico(
         carpeta / (nombre + '_fisica.npz'),
         **a,
@@ -230,7 +230,7 @@ def guardar_evaluacion(
         sim_dt=robot.sim_dt
     )
     if not np.any(a['t'] > robot.t_inicio_tarea + 1e-10):
-        # Si la prueba falló antes de empezar no hay métricas que calcular.
+        # If the trial failed before starting there are no metrics to compute.
         resumen = dict(
             esquema=3,
             tarea_completada=False,
@@ -256,10 +256,10 @@ def guardar_evaluacion(
         ruta.write_text(
             json.dumps(resumen, ensure_ascii=False, indent=2, allow_nan=False), encoding='utf-8'
         )
-        print('Evaluación:', ruta, '| sin muestras de la tarea')
+        print('Evaluation:', ruta, '| no samples of the task')
         return resumen
     errores_articulares, metodo_error = error_alineado(a, robot.sim_dt)
-    # El asentamiento inicial se guarda, pero no entra en la evaluación.
+    # The initial settling is saved, but it is not part of the evaluation.
     inicio = robot.t_inicio_tarea
     mascara_tarea = a['t'] > inicio + 1e-10
     if mascara_tarea.any():
@@ -285,7 +285,7 @@ def guardar_evaluacion(
         motivos.append('limites_posicion_medidos')
     if vviol > 0.05:
         motivos.append('limites_velocidad_medidos')
-    # Margen de torque exigido.
+    # Required torque margin.
     if any(
         v['episodio_mayor_95_s'] >= 0.10 or v['fraccion_tiempo_mayor_95'] > 0.05
         for v in articulaciones.values()
@@ -355,7 +355,7 @@ def guardar_evaluacion(
         if reloj.perdida_apoyo_max_s > 0.04:
             motivos.append('perdida_apoyo_simple')
     if np.isfinite(a['residuo_base']).any():
-        # Fuerzas [N] y momentos [N m] por separado.
+        # Forces [N] and moments [N m] separately.
         resumen['residuo_fuerza_base_N'] = estadisticas_error(a['residuo_base'][:, :3])
         resumen['residuo_momento_base_Nm'] = estadisticas_error(a['residuo_base'][:, 3:])
         resumen['criterios'].update(residuo_fuerza_max_N=5.0, residuo_momento_max_Nm=1.0)
@@ -393,7 +393,7 @@ def guardar_evaluacion(
     ruta.write_text(
         json.dumps(resumen, ensure_ascii=False, indent=2, allow_nan=False), encoding='utf-8'
     )
-    # También se dibuja cuando la prueba se corta.
+    # It is also drawn when the trial is stopped.
     rutas = generar_diagnostico(
         robot.registro.arrays(),
         resumen,
@@ -403,15 +403,15 @@ def guardar_evaluacion(
         robot.sim_dt,
         log=log,
     )
-    print('Evaluación:', ruta)
+    print('Evaluation:', ruta)
     print(
-        'Tarea completada:',
+        'Task completed:',
         resumen['tarea_completada'],
-        '| cumple criterios registrados:',
+        '| meets the logged criteria:',
         resumen['cumple_criterios_registrados'],
-        '| transferencia física: pendiente',
+        '| physical transfer: pending',
     )
     if motivos:
-        print('Pendientes de validación:', ', '.join(motivos))
-    print('Diagnóstico sin suavizado:', ', '.join(str(v) for v in rutas.values()))
+        print('Pending validation:', ', '.join(motivos))
+    print('Diagnostics without smoothing:', ', '.join(str(v) for v in rutas.values()))
     return resumen

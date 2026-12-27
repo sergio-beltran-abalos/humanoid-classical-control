@@ -1,22 +1,21 @@
 """
-Escena industrial para el H1-2: dos mesas y una caja en PyBullet.
+Industrial scene for the H1-2: two tables and a box in PyBullet.
 
-Estación de transferencia: la caja llega en una mesa frente al robot (mesa de
-recogida) y debe dejarse en otra mesa a su derecha, más alta (mesa de entrega).
-Las mesas son cuerpos estáticos (masa 0); la caja es un cuerpo dinámico que solo
-se sostiene por la fricción entre las palmas y sus caras laterales.
+Transfer station: the box is on a table in front of the robot (pickup table) and must be
+left on another table to its right (delivery table). The tables are static bodies (mass 0);
+the box is a dynamic body held only by the friction between the palms and its side faces.
 
-Cada mesa es una tabla delgada apoyada en un pedestal en su parte de atrás, así
-queda espacio libre debajo del borde delantero para las rodillas al agacharse.
+Each table is a thin board on a pedestal at its back, which leaves free space under the
+front edge for the knees when squatting.
 """
 
 import numpy as np
 import pybullet as p
 
-# Caja: a (x, fondo), b (y, ancho entre palmas), c (z, alto) [m]
+# Box: a (x, depth), b (y, width between palms), c (z, height) [m]
 DIMS_CAJA = (0.24, 0.30, 0.20)
 MASA_CAJA = 3.0
-FRICCION_CAJA = 0.8  # cartón; Bullet multiplica los coeficientes de los dos cuerpos
+FRICCION_CAJA = 0.8  # cardboard; Bullet multiplies the coefficients of both bodies
 
 ESPESOR_TABLA = 0.04
 FONDO_MESA, ANCHO_MESA = 0.36, 0.60
@@ -43,16 +42,15 @@ def crear_mesa(
     client, borde_delantero, altura, yaw, color=(0.55, 0.38, 0.22, 1), origen=(0.0, 0.0)
 ):
     """
-    Mesa cuyo borde delantero (el más cercano al robot) está a `borde_delantero` m del
-    punto `origen` (xy) en la dirección `yaw`. Devuelve los ids de los cuerpos (tabla,
-    pedestal).
+    Table whose front edge (the closest to the robot) is `borde_delantero` m away from the point
+    `origen` (xy) in the direction `yaw`. Returns the body ids (board, pedestal).
     """
     R = _rz(yaw)
     o = np.r_[np.asarray(origen, float)[:2], 0.0]
     c_tabla = o + R @ [borde_delantero + FONDO_MESA / 2, 0, 0]
     c_tabla[2] = altura - ESPESOR_TABLA / 2
     tabla = _bloque(client, c_tabla, (FONDO_MESA, ANCHO_MESA, ESPESOR_TABLA), yaw, color)
-    # Pedestal bajo la mitad trasera de la tabla
+    # Pedestal under the rear half of the board
     alto_ped = altura - ESPESOR_TABLA
     c_ped = o + R @ [borde_delantero + 0.75 * FONDO_MESA, 0, 0]
     c_ped[2] = alto_ped / 2
@@ -67,7 +65,7 @@ def crear_mesa(
 
 
 def crear_caja(client, centro, yaw=0.0, dims=DIMS_CAJA, masa=MASA_CAJA):
-    """Caja dinámica (cartón) con su centro en `centro`."""
+    """Dynamic box (cardboard) with its center at `centro`."""
     caja = _bloque(
         client, centro, dims, yaw, (0.85, 0.65, 0.35, 1), masa=masa, friccion=FRICCION_CAJA
     )
@@ -76,20 +74,20 @@ def crear_caja(client, centro, yaw=0.0, dims=DIMS_CAJA, masa=MASA_CAJA):
 
 
 def pose_caja(client, caja):
-    """(posición, matriz de rotación) de la caja en el mundo."""
+    """(position, rotation matrix) of the box in the world."""
     pos, quat = p.getBasePositionAndOrientation(caja, physicsClientId=client)
     return np.asarray(pos), np.reshape(p.getMatrixFromQuaternion(quat), (3, 3))
 
 
-ESPESOR_FAJA = 0.05  # banda (cuerpo estático) [m]
-ALTO_BASTIDOR = 0.12  # bastidor bajo la banda; debajo queda libre (pies, rodillas)
+ESPESOR_FAJA = 0.05  # belt (static body) [m]
+ALTO_BASTIDOR = 0.12  # frame under the belt; free space below it (feet, knees)
 
 
 def fuerzas_palmas(client, robot_id, caja, link_ids):
     """
-    Fuerza normal total [N] y número de puntos de contacto entre cada mano y la caja.
-    link_ids = {"L": [ids de los eslabones de la mano], "R": [...]}.
-    Devuelve {"L": (fn, n), "R": (fn, n)}.
+    Total normal force [N] and number of contact points between each hand and the box.
+    link_ids = {"L": [ids of the hand links], "R": [...]}.
+    Returns {"L": (fn, n), "R": (fn, n)}.
     """
     res = {}
     for lado, ids in link_ids.items():

@@ -1,14 +1,14 @@
 """
-Escena de fútbol en PyBullet (fase 6): pelota, arco y cono (obstáculo).
+Soccer scene in PyBullet (phase 6): ball, goal and cone (obstacle).
 
-  - Pelota: esfera dinámica (r = 5.5 cm, 0.2 kg), con fricción de rodadura para que se
-    frene como en césped sintético.
-  - Arco: dos postes y un travesaño fijos (masa 0) con colisión; la red se dibuja con
-    líneas.
-  - Cono: cilindros naranjas apilados que se van afinando, fijo y con colisión (si el
-    robot lo toca, se nota).
+  - Ball: dynamic sphere (r = 5.5 cm, 0.2 kg) with rolling friction, so that it slows down
+    as on artificial grass.
+  - Goal: two posts and a crossbar, fixed (mass 0) and with collision; the net is drawn
+    with lines.
+  - Cone: stacked orange cylinders of decreasing radius, fixed and with collision (a
+    contact with the robot is noticeable).
 
-Todas las medidas están en metros y en el marco del mundo.
+All measurements are in meters and in the world frame.
 """
 import numpy as np
 import pybullet as p
@@ -22,7 +22,7 @@ M_PELOTA = 0.2
 
 
 def crear_pelota(client, pos_xy, r=R_PELOTA, m=M_PELOTA):
-    """Pelota blanca con 6 manchas negras (eslabones fijos sin colisión, para verla girar)."""
+    """White ball with 6 black patches (fixed links without collision, to see it spin)."""
     col = p.createCollisionShape(p.GEOM_SPHERE, radius=r, physicsClientId=client)
     vis = p.createVisualShape(p.GEOM_SPHERE, radius=r, rgbaColor=BLANCO,
                               specularColor=[0.4, 0.4, 0.4], physicsClientId=client)
@@ -41,7 +41,7 @@ def crear_pelota(client, pos_xy, r=R_PELOTA, m=M_PELOTA):
         linkInertialFrameOrientations=[[0, 0, 0, 1]] * n,
         linkParentIndices=[0] * n, linkJointTypes=[p.JOINT_FIXED] * n,
         linkJointAxis=[[0, 0, 1]] * n, physicsClientId=client)
-    # Inercia de cáscara esférica (2/3 m r^2); rodadura con algo de fricción (césped)
+    # Inertia of a spherical shell (2/3 m r^2); rolling with some friction (grass)
     p.changeDynamics(pid, -1, lateralFriction=0.6, rollingFriction=0.0012,
                      spinningFriction=0.001, restitution=0.6, linearDamping=0.05,
                      angularDamping=0.05, localInertiaDiagonal=[2 / 3 * m * r * r] * 3,
@@ -57,7 +57,7 @@ def _caja(client, centro, medias, color, masa=0.0):
 
 
 class Arco:
-    """Arco mirando hacia -x: la línea de gol es x = x_linea, centrado en y = y_centro."""
+    """Goal facing -x: the goal line is x = x_linea, centered at y = y_centro."""
 
     def __init__(self, client, x_linea, y_centro=0.0, ancho=0.9, alto=0.45, fondo=0.35,
                  grosor=0.025):
@@ -72,7 +72,7 @@ class Arco:
                                   [g, g, alto / 2], GRIS_ARCO))
         self.ids.append(_caja(client, [x_linea, y_centro, alto + g],
                               [g, ancho / 2 + 2 * g, g], GRIS_ARCO))
-        # La red frena la pelota: paredes invisibles (fondo y costados) dentro del arco
+        # The net stops the ball: invisible walls (back and sides) inside the goal
         invisible = [1, 1, 1, 0]
         xm = x_linea + 0.6 * fondo
         self.red = [_caja(client, [xm + 0.01, y_centro, alto / 2], [0.01, ancho / 2, alto / 2], invisible)]
@@ -81,7 +81,7 @@ class Arco:
                                            alto / 2], [0.3 * fondo, 0.01, alto / 2], invisible))
         for i in self.red:
             p.changeDynamics(i, -1, restitution=0.1, lateralFriction=0.8, physicsClientId=client)
-        # Red (solo visual) y línea de gol: se guardan para poder repintarlas (gol = verde)
+        # Net (visual only) and goal line: stored to repaint them (goal = green)
         self.lineas = []
         gris = [0.6, 0.6, 0.6]
         xf = x_linea + fondo
@@ -101,7 +101,7 @@ class Arco:
             self.lineas.append([a, b, w, i])
 
     def pintar(self, color):
-        """Cambia el color de postes, travesaño, red y línea (ej. verde al hacer gol)."""
+        """Change the color of posts, crossbar, net and line (e.g. green after a goal)."""
         for i in self.ids:
             p.changeVisualShape(i, -1, rgbaColor=list(color[:3]) + [1], physicsClientId=self.c)
         for ln in self.lineas:
@@ -109,13 +109,13 @@ class Arco:
                                        replaceItemUniqueId=ln[3], physicsClientId=self.c)
 
     def es_gol(self, pos_pelota, r=R_PELOTA):
-        """La pelota cruzó completa la línea entre los postes y bajo el travesaño."""
+        """The whole ball crossed the line between the posts and under the crossbar."""
         x, y, z = pos_pelota
         return (x > self.x + r and abs(y - self.y0) < self.ancho / 2 and z < self.alto)
 
 
 def crear_cono(client, pos_xy, alto=0.30, r_base=0.09, r_punta=0.02, n=6):
-    """Cono de entrenamiento (tramos cilíndricos naranja/blanco). Devuelve los ids."""
+    """Training cone (orange/white cylindrical sections). Returns the ids."""
     ids = []
     h = alto / n
     for i in range(n):
@@ -126,7 +126,7 @@ def crear_cono(client, pos_xy, alto=0.30, r_base=0.09, r_punta=0.02, n=6):
                                   physicsClientId=client)
         ids.append(p.createMultiBody(0, col, vis, [pos_xy[0], pos_xy[1], 0.012 + h * (i + 0.5)],
                                      physicsClientId=client))
-    # base redonda (disco) un poco más ancha que el cono
+    # round base (disk), a little wider than the cone
     col = p.createCollisionShape(p.GEOM_CYLINDER, radius=r_base + 0.01, height=0.012,
                                  physicsClientId=client)
     vis = p.createVisualShape(p.GEOM_CYLINDER, radius=r_base + 0.01, length=0.012,

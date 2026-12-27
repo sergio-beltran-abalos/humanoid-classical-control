@@ -1,15 +1,15 @@
-"""Marcha con el LIPM y el ZMP, resuelta con control cinemático de cuerpo completo.
+"""Walk with the LIPM and the ZMP, solved with kinematic whole-body control.
 
-    pisadas -> ZMP -> CoM (LIPM/DCM) -> control de cuerpo completo
+    footsteps -> ZMP -> CoM (LIPM/DCM) -> whole-body control
 
-Tareas: pies, torso (z y orientación), CoM (x, y) y balanceo de brazos. La marcha se
-calcula entera y después se reproduce en PyBullet.
+Tasks: feet, torso (z and orientation), CoM (x, y) and arm swing. The whole walk is computed
+first and then played in PyBullet.
 
-Uso:
-    python sim_walk_lipm.py                 # con ventana
-    python sim_walk_lipm.py --headless      # solo métricas
+Usage:
+    python sim_walk_lipm.py                 # with window
+    python sim_walk_lipm.py --headless      # metrics only
     python sim_walk_lipm.py --cycles 12
-    python sim_walk_lipm.py --once          # reproduce una sola vez
+    python sim_walk_lipm.py --once          # play only once
 """
 
 from __future__ import annotations
@@ -26,28 +26,28 @@ import pi_plus_robot as ppr
 import pi_plus_wbc as pwbc
 
 DT = 1.0 / 240.0
-# Pasos de control (240 Hz) que se avanzan por cada fotograma reproducido.  La
-# trayectoria ya esta calculada: esto solo fija a que velocidad se reproduce.
+# Control steps (240 Hz) advanced per played frame.  The trajectory is already
+# computed: this only sets the playback speed.
 STEPS_PER_FRAME = 4
-# El poligono de apoyo y el HUD se redibujan cada DRAW_EVERY fotogramas.
+# The support polygon and the HUD are redrawn every DRAW_EVERY frames.
 DRAW_EVERY = 2
 
-# Fila de la tarea de base: [x, y, z, rot_x, rot_y, rot_z].  Con LIPM el CoM fija
-# x,y -> desactivamos esas filas y dejamos z + orientacion.
+# Rows of the base task: [x, y, z, rot_x, rot_y, rot_z].  With the LIPM the CoM sets
+# x,y -> those rows are off and z + orientation remain.
 BASE_MASK = np.array([False, False, True, True, True, True])
 
 
 # ---------------------------------------------------------------------------
-# 1) Calculo de la marcha (Pinocchio + ProxQP, sin PyBullet)
+# 1) Computation of the walk (Pinocchio + ProxQP, without PyBullet)
 # ---------------------------------------------------------------------------
 def plan_walk(cycles, T, step_len, step_height, w_com, k_com,
               wbc_factory=None, verbose=True, com_planner=None):
-    """Calcula la marcha completa y devuelve las trayectorias.
+    """Compute the whole walk and return the trajectories.
 
-    wbc_factory : controlador de cuerpo completo (por defecto, QP ponderado)
-    com_planner : generador de CoM y ZMP (por defecto, patrón analítico). Se llama como
-                  com_planner(plan, z_c, com0, dt, t_end) y devuelve PL, PR, B, Z y com
-    verbose     : imprime el resumen de la planificación
+    wbc_factory : whole-body controller (by default, weighted QP)
+    com_planner : CoM and ZMP generator (by default, analytic pattern). It is called as
+                  com_planner(plan, z_c, com0, dt, t_end) and returns PL, PR, B, Z and com
+    verbose     : prints the planning summary
     """
     model, data = ppin.build_model()
     names = ppin.joint_names(model)
@@ -56,8 +56,8 @@ def plan_walk(cycles, T, step_len, step_height, w_com, k_com,
     wbc = (wbc_factory or pwbc.WholeBodyController)(model, data, dt=DT)
 
     qj = np.array([ppr.DEFAULT_ANGLES.get(n, 0.0) for n in names])
-    # El plan se calcula con el origen del link raíz (Pinocchio) y base_hist se devuelve
-    # con su centro de masa (PyBullet). Ver pi_plus_pin.base_com_lever.
+    # The plan is computed with the origin of the root link (Pinocchio) and base_hist is returned
+    # with its center of mass (PyBullet). See pi_plus_pin.base_com_lever.
     dz = ppin.base_com_lever(model)[2]
     dz_vec = np.array([0.0, 0.0, dz])
     base_pos = np.array([0.0, 0.0, ppr.START_HEIGHT]) - dz_vec
@@ -68,15 +68,15 @@ def plan_walk(cycles, T, step_len, step_height, w_com, k_com,
     pL0, R_L = ppin.frame_pose(data, wbc.fL)
     pR0, R_R = ppin.frame_pose(data, wbc.fR)
     com0 = ppin.com_position(model, data, q)
-    z_c = float(com0[2])          # ahora si: CoM real sobre el piso -> omega real
+    z_c = float(com0[2])          # real CoM above the ground -> real omega
     if verbose:
-        print(f"Pies iniciales: L={pL0.round(3)}  R={pR0.round(3)}")
-        print(f"CoM inicial: {com0.round(3)}   (z_c={z_c:.3f} m, "
+        print(f"Initial feet: L={pL0.round(3)}  R={pR0.round(3)}")
+        print(f"Initial CoM: {com0.round(3)}   (z_c={z_c:.3f} m, "
               f"omega={plip.omega_from(z_c):.2f} rad/s)")
-        print(f"  convencion de base: frame a {ppr.START_HEIGHT - dz:.5f} m "
-              f"(CoM a {ppr.START_HEIGHT:.5f} m);  desfase = {1000 * dz:.2f} mm")
+        print(f"  base convention: frame at {ppr.START_HEIGHT - dz:.5f} m "
+              f"(CoM at {ppr.START_HEIGHT:.5f} m);  offset = {1000 * dz:.2f} mm")
 
-    # --- Plan de pasos + ZMP + CoM (patron analitico LIPM, o MPC) ---
+    # --- Step plan + ZMP + CoM (analytic LIPM pattern, or MPC) ---
     plan = plip.WalkPlan(pL0, pR0, base_pos, T=T, step_len=step_len,
                          step_height=step_height)
     extra = {}
@@ -90,10 +90,10 @@ def plan_walk(cycles, T, step_len, step_height, w_com, k_com,
         extra = {k: v for k, v in out.items()
                  if k not in ("PL", "PR", "B", "Z", "com")}
     if verbose:
-        print(f"Marcha: v={plan.v:.3f} m/s  (T={T}s, paso={step_len}m)  |  "
-              f"ZMP y oscila {Z[:, 1].max() - Z[:, 1].min():.3f} m")
+        print(f"Walk: v={plan.v:.3f} m/s  (T={T}s, step={step_len}m)  |  "
+              f"ZMP y range {Z[:, 1].max() - Z[:, 1].min():.3f} m")
 
-    # --- Tarea de swing de brazos (blanda, no toca los pies) ---
+    # --- Arm swing task (soft, it does not affect the feet) ---
     arm_mask = np.array([any(k in nm for k in ("shoulder", "upper_arm", "elbow", "wrist"))
                          for nm in names])
     q_arm_rest = np.array([ppr.DEFAULT_ANGLES.get(n, 0.0) for n in names])
@@ -123,7 +123,7 @@ def plan_walk(cycles, T, step_len, step_height, w_com, k_com,
     err_L = np.zeros(N)
     err_R = np.zeros(N)
 
-    # --- Bucle de control (identico al de clase) ---
+    # --- Control loop (same as in class) ---
     for k in range(N):
         q = ppin.q_from_state(model, base_pos, base_quat, qj, ids)
         base_ref = np.array([B[k][0], 0.0, ppr.START_HEIGHT]) - dz_vec
@@ -134,13 +134,13 @@ def plan_walk(cycles, T, step_len, step_height, w_com, k_com,
                       base_mask=BASE_MASK)
         base_pos, base_quat, qj = ppin.integrate(model, base_pos, base_quat, qj, v, DT)
 
-        # Medicion real (FK de lo que realmente se logro).
+        # Real measurement (FK of what was actually achieved).
         q = ppin.q_from_state(model, base_pos, base_quat, qj, ids)
         ppin.update_kinematics(model, data, q)
         pL, _ = ppin.frame_pose(data, wbc.fL)
         pR, _ = ppin.frame_pose(data, wbc.fR)
 
-        base_hist[k] = base_pos + dz_vec   # centro de masa (PyBullet)
+        base_hist[k] = base_pos + dz_vec   # center of mass (PyBullet)
         quat_hist[k] = base_quat
         qj_hist[k] = qj
         pL_hist[k] = pL
@@ -149,11 +149,11 @@ def plan_walk(cycles, T, step_len, step_height, w_com, k_com,
         err_L[k] = np.linalg.norm(pL - PL[k])
         err_R[k] = np.linalg.norm(pR - PR[k])
 
-    # --- Contacto y poligono de apoyo (para dibujar y para el ZMP) ---
+    # --- Contact and support polygon (to draw and for the ZMP) ---
     gz = float(pL0[2])
     contact_L = PL[:, 2] < gz + 0.005
     contact_R = PR[:, 2] < gz + 0.005
-    # ZMP que corresponde al CoM logrado: debe quedar dentro del polígono de apoyo.
+    # ZMP of the achieved CoM: it must stay inside the support polygon.
     zmp_imp = plip.implied_zmp(com_hist[:, :2], DT, z_c)
     inside = np.zeros(N, dtype=bool)
     inside_impl = np.zeros(N, dtype=bool)
@@ -180,45 +180,45 @@ def plan_walk(cycles, T, step_len, step_height, w_com, k_com,
 
 
 # ---------------------------------------------------------------------------
-# 2) Metricas (lo que se pide vs lo que se logra)
+# 2) Metrics (requested vs achieved)
 # ---------------------------------------------------------------------------
 def report(p):
-    """Imprime los errores de pies, CoM y ZMP."""
+    """Print the errors of feet, CoM and ZMP."""
     N, T, z_c = p["N"], p["T"], p["z_c"]
     Z, com_ref, com_hist = p["Z"], p["com_ref"], p["com_hist"]
     worst_feet = max(p["err_L"].max(), p["err_R"].max())
     zmp_imp = plip.implied_zmp(com_hist[:, :2], DT, z_c)
-    s = int(T / DT)     # se mide en regimen (sin el primer ciclo)
+    s = int(T / DT)     # measured in steady state (without the first cycle)
     ce = np.linalg.norm(com_hist[s:, :2] - com_ref[s:, :2], axis=1)
     ze = np.linalg.norm(zmp_imp[s:] - Z[s:], axis=1)
-    print(f"\nMarcha calculada ({N} pasos, {p['cycles']} ciclos).")
-    print(f"  Error maximo de pies:   {worst_feet * 1000:6.1f} mm")
-    print(f"  Error de CoM (regimen): {ce.max() * 1000:6.1f} mm max / "
-          f"{ce.mean() * 1000:.1f} mm medio")
-    print(f"  Error de ZMP (regimen): {ze.max() * 1000:6.1f} mm max / "
-          f"{np.median(ze) * 1000:.1f} mm mediana")
-    print(f"  Altura del CoM z_c:     {com_hist[s:, 2].min():.3f}..{com_hist[s:, 2].max():.3f} m "
-          f"(constante -> LIPM valido)")
-    print(f"  Avance de la base:      {p['base_hist'][-1, 0]:.3f} m")
-    print(f"  ZMP dentro del poligono: {100.0 * p['inside'].mean():.0f}% del tiempo")
-    print(f"  ZMP IMPLICITO (el del CoM logrado) dentro del poligono: "
-          f"{100.0 * p['inside_impl'].mean():.0f}% del tiempo")
+    print(f"\nWalk computed ({N} steps, {p['cycles']} cycles).")
+    print(f"  Maximum feet error:       {worst_feet * 1000:6.1f} mm")
+    print(f"  CoM error (steady state): {ce.max() * 1000:6.1f} mm max / "
+          f"{ce.mean() * 1000:.1f} mm mean")
+    print(f"  ZMP error (steady state): {ze.max() * 1000:6.1f} mm max / "
+          f"{np.median(ze) * 1000:.1f} mm median")
+    print(f"  CoM height z_c:           {com_hist[s:, 2].min():.3f}..{com_hist[s:, 2].max():.3f} m "
+          f"(constant -> valid LIPM)")
+    print(f"  Base advance:             {p['base_hist'][-1, 0]:.3f} m")
+    print(f"  ZMP inside the polygon:   {100.0 * p['inside'].mean():.0f}% of the time")
+    print(f"  IMPLICIT ZMP (of the achieved CoM) inside the polygon: "
+          f"{100.0 * p['inside_impl'].mean():.0f}% of the time")
     if "sat" in p:
-        print(f"  ZMP del MPC en el borde del pie (saturado): "
-              f"{100.0 * p['sat'].mean():.0f}% del tiempo")
+        print(f"  MPC ZMP at the edge of the foot (saturated): "
+              f"{100.0 * p['sat'].mean():.0f}% of the time")
     if "n_adj" in p:
-        print(f"  Ajuste de pasos por capture point: {p['n_adj']} correcciones, "
+        print(f"  Step adjustment by capture point: {p['n_adj']} corrections, "
               f"max {np.asarray(p['adj_max']).max() * 1000:.0f} mm")
 
 
 # ---------------------------------------------------------------------------
-# 3) Replay en PyBullet (solo dibujo)
+# 3) Replay in PyBullet (drawing only)
 # ---------------------------------------------------------------------------
 def replay(p, once=False):
-    """Reproduce la marcha ya calculada en la ventana de PyBullet.
+    """Play the computed walk in the PyBullet window.
 
-    Si once=False (por defecto) repite la marcha en bucle hasta que se cierre la
-    ventana o se pulse Ctrl+C.
+    If once=False (default) the walk repeats in a loop until the window is closed or Ctrl+C is
+    pressed.
     """
     import pybullet as pbuf
 
@@ -239,20 +239,20 @@ def replay(p, once=False):
     pbuf.resetDebugVisualizerCamera(1.1, 45, -12, [base_hist[0, 0], 0, 0.3])
     pbuf.configureDebugVisualizer(pbuf.COV_ENABLE_RENDERING, 1)
 
-    # --- Marcadores en el piso ---
-    #   ZMP: verde si esta dentro del poligono de apoyo, rojo si esta fuera.
-    #   CoM: azul.
+    # --- Markers on the ground ---
+    #   ZMP: green if it is inside the support polygon, red if it is outside.
+    #   CoM: blue.
     zmp_marker = pbuf.createMultiBody(
         baseVisualShapeIndex=pbuf.createVisualShape(
             pbuf.GEOM_SPHERE, radius=0.014, rgbaColor=[0.0, 0.9, 0.0, 1.0]))
     com_marker = pbuf.createMultiBody(
         baseVisualShapeIndex=pbuf.createVisualShape(
             pbuf.GEOM_SPHERE, radius=0.014, rgbaColor=[0.2, 0.4, 1.0, 1.0]))
-    # -1 = "crear nuevo": en los siguientes fotogramas se reutiliza el id.
+    # -1 = "create new": the id is reused in the following frames.
     text_id = -1
 
     def draw_rect(rect_ids, rect, color, z=0.003):
-        """Contorno de una huella (4 aristas) reutilizando los ids."""
+        """Outline of a footprint (4 edges) reusing the ids."""
         for i in range(4):
             a, b = rect[i], rect[(i + 1) % 4]
             rect_ids[i] = pbuf.addUserDebugLine(
@@ -260,9 +260,9 @@ def replay(p, once=False):
                 lifeTime=0, replaceItemUniqueId=rect_ids[i])
 
     foot_ids = [[-1, -1, -1, -1], [-1, -1, -1, -1]]
-    print("Reproduciendo la marcha LIPM/ZMP... Ctrl+C para salir.")
-    print("  ZMP: verde = dentro del poligono de apoyo  |  rojo = fuera")
-    print("  Poligono: huellas de los pies en contacto (verde) vs en vuelo (gris)\n")
+    print("Playing the LIPM/ZMP walk... Ctrl+C to exit.")
+    print("  ZMP: green = inside the support polygon  |  red = outside")
+    print("  Polygon: footprints of the feet in contact (green) vs in swing (gray)\n")
 
     try:
         while pbuf.isConnected(cid):
@@ -273,7 +273,7 @@ def replay(p, once=False):
                 for i, nm in enumerate(names):
                     pbuf.resetJointState(robot, pb_index[nm], float(qj_hist[k, i]))
 
-                # CoM y ZMP se mueven cada fotograma (2 llamadas baratas).
+                # CoM and ZMP move every frame (2 cheap calls).
                 pbuf.resetBasePositionAndOrientation(
                     zmp_marker, [Z[k, 0], Z[k, 1], 0.004], [0, 0, 0, 1])
                 pbuf.resetBasePositionAndOrientation(
@@ -281,7 +281,7 @@ def replay(p, once=False):
 
                 inside = bool(inside_hist[k])
                 if frame % DRAW_EVERY == 0:
-                    # Poligono de apoyo: huellas de los pies en contacto.
+                    # Support polygon: footprints of the feet in contact.
                     for rect_ids, cxy, on in (
                             (foot_ids[0], pL_hist[k][:2], contact_L[k]),
                             (foot_ids[1], pR_hist[k][:2], contact_R[k])):
@@ -292,11 +292,11 @@ def replay(p, once=False):
                         rgbaColor=[0.0, 0.9, 0.0, 1.0] if inside
                         else [1.0, 0.0, 0.0, 1.0])
 
-                    # HUD: estado + errores (tarea pedida vs lograda).
-                    hud = (f"ZMP: {'DENTRO' if inside else 'FUERA'}   "
-                           f"err pies L={p['err_L'][k] * 1000:.1f} "
+                    # HUD: state + errors (requested vs achieved).
+                    hud = (f"ZMP: {'INSIDE' if inside else 'OUTSIDE'}   "
+                           f"feet err L={p['err_L'][k] * 1000:.1f} "
                            f"R={p['err_R'][k] * 1000:.1f} mm   "
-                           f"err CoM="
+                           f"CoM err="
                            f"{np.linalg.norm(com_hist[k, :2] - com_ref[k]) * 1000:.1f} mm")
                     text_id = pbuf.addUserDebugText(
                         hud, [bx - 0.30, 0.0, 0.85], textColorRGB=[1, 1, 1],
@@ -306,15 +306,15 @@ def replay(p, once=False):
                 if k % 120 < STEPS_PER_FRAME:
                     ce = np.linalg.norm(com_hist[k, :2] - com_ref[k])
                     print(f"  t={k * DT:5.2f}s  x={bx:.3f}  "
-                          f"ZMP={'dentro' if inside else 'FUERA '}  "
-                          f"err_pies={max(p['err_L'][k], p['err_R'][k]) * 1000:4.1f}mm  "
+                          f"ZMP={'inside' if inside else 'OUTSIDE'}  "
+                          f"err_feet={max(p['err_L'][k], p['err_R'][k]) * 1000:4.1f}mm  "
                           f"err_CoM={ce * 1000:4.1f}mm")
                 frame += 1
                 time.sleep(DT * STEPS_PER_FRAME)
 
             if once:
                 break
-            print("  (repitiendo la marcha: cierra la ventana o Ctrl+C para salir)")
+            print("  (repeating the walk: close the window or press Ctrl+C to exit)")
     except KeyboardInterrupt:
         pass
     finally:
@@ -324,19 +324,19 @@ def replay(p, once=False):
 
 # ---------------------------------------------------------------------------
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Marcha LIPM/ZMP del PI Plus")
+    ap = argparse.ArgumentParser(description="LIPM/ZMP walk of the PI Plus")
     ap.add_argument("--headless", action="store_true")
     ap.add_argument("--cycles", type=float, default=6.0)
-    ap.add_argument("--T", type=float, default=1.5, help="periodo del ciclo [s]")
-    ap.add_argument("--step", type=float, default=0.08, help="largo de paso [m]")
-    ap.add_argument("--height", type=float, default=0.04, help="altura de levante [m]")
+    ap.add_argument("--T", type=float, default=1.5, help="cycle period [s]")
+    ap.add_argument("--step", type=float, default=0.08, help="step length [m]")
+    ap.add_argument("--height", type=float, default=0.04, help="lift height [m]")
     ap.add_argument("--w-com", type=float, default=1000.0)
     ap.add_argument("--k-com", type=float, default=30.0)
     ap.add_argument("--once", action="store_true",
-                    help="reproducir una sola vez (por defecto repite en bucle)")
+                    help="play only once (by default it repeats in a loop)")
     args = ap.parse_args()
 
-    print("Calculando la marcha (Pinocchio + ProxQP)...")
+    print("Computing the walk (Pinocchio + ProxQP)...")
     p = plan_walk(args.cycles, args.T, args.step, args.height,
                   args.w_com, args.k_com)
     report(p)

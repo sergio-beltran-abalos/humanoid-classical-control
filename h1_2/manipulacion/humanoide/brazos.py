@@ -1,19 +1,18 @@
 """
-Control por torque de los brazos para el agarre por fricción.
+Torque control of the arms for the friction grasp.
 
-Una referencia de posición que penetra en una caja puede generar grandes fuerzas
-de contacto y saturación. El servo de posición no regula directamente la fuerza
-de apriete. Este controlador añade una fuerza nominal mediante J^T f; todavía no
-incluye realimentación de fuerza ni garantiza el equilibrio completo de la caja.
+A position reference that goes into a box can create large contact forces and saturation,
+because the position servo does not regulate the grip force directly. This controller adds a
+nominal force through J^T f; it has no force feedback and does not guarantee the full
+equilibrium of the box.
 
-Ley de control (clase de dinámica: espacio articular + J^T F):
-    tau = g(q) + Kp (q_ref - q) + Kd (dq_ref - dq) + J_palma^T f_apriete
-  - g(q): gravedad con Pinocchio (RNEA con v = a = 0). Si la caja ya está en el modelo
-    (Pin.poner_carga), g incluye su peso: el brazo no "se cae" al levantarla.
-  - q_ref, dq_ref: los del HQP (mismo modelo de referencia que el resto del cuerpo).
-  - f_apriete: fuerza de cada palma sobre la caja, normal a su cara (N newtons).
-El resto de las articulaciones (piernas, cintura, muñecas) siguen con servo de
-posición.
+Control law (dynamics class: joint space + J^T F):
+    tau = g(q) + Kp (q_ref - q) + Kd (dq_ref - dq) + J_palm^T f_grip
+  - g(q): gravity with Pinocchio (RNEA with v = a = 0). If the box is already in the model
+    (Pin.poner_carga), g includes its weight: the arm does not drop when lifting it.
+  - q_ref, dq_ref: those of the HQP (same reference model as the rest of the body).
+  - f_grip: force of each palm on the box, normal to its face (N newtons).
+The other joints (legs, waist, wrists) stay with position servos.
 """
 
 import numpy as np
@@ -22,8 +21,8 @@ import pinocchio as pin
 from .config import PALM_FRAMES
 from .referencias import ReferenciaLineal
 
-# Ganancias por tipo de articulación (Kp [Nm/rad], Kd [Nm s/rad]), ajustadas en simulación
-# para la inercia del brazo (~0.02-0.05 kg m^2).
+# Gains per joint type (Kp [Nm/rad], Kd [Nm s/rad]), tuned in simulation for the arm
+# inertia (~0.02-0.05 kg m^2).
 GANANCIAS = {
     "shoulder_pitch": (150.0, 6.0),
     "shoulder_roll": (150.0, 6.0),
@@ -50,18 +49,18 @@ class ControlBrazos:
         self.tau_ff = np.zeros(len(self.idx))
         self.tau = np.zeros(len(self.idx))
         self.interpolador = None
-        self.proyector_pd = None  # opcional: separar torque PD de direcciones de apriete
+        self.proyector_pd = None  # optional: separate the PD torque from the grip directions
         robot.modo_torque(self.idx)
-        # Resto de motores: siguen con servo de posición
+        # Other motors: they stay with position servos
         self.idx_pos = np.array(
             [i for i in range(len(robot.motor_names)) if i not in set(self.idx)], int
         )
 
     def feedforward(self, medido, fuerza_apriete):
         """
-        g(q) + J^T f con el modelo medido (Pin ya actualizado con el estado real).
-        fuerza_apriete: N [N] que cada palma ejerce hacia la caja.
-        La palma izquierda empuja en -y_palma y la derecha en +y_palma (ver config).
+        g(q) + J^T f with the measured model (Pin already updated with the real state).
+        fuerza_apriete: N [N] that each palm applies towards the box.
+        The left palm pushes along -y_palm and the right one along +y_palm (see config).
         """
         g = pin.computeGeneralizedGravity(medido.model, medido.data, medido.q)
         g_brazos = g[medido.pin_v_indices[self.idx]]
@@ -88,7 +87,7 @@ class ControlBrazos:
         )
 
     def aplicar(self):
-        """PD + feedforward con el estado actual; llamar en cada paso de simulación."""
+        """PD + feedforward with the current state; call it at every simulation step."""
         st = self.robot.get_joints_vel(self.idx)
         qr, dqr = (
             self.interpolador.evaluar(self.robot.pasos_fisicos)

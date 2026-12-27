@@ -1,7 +1,7 @@
-"""Gráficas de la marcha LIPM/ZMP (sin PyBullet): vista de planta con huellas, ZMP y
-CoM, errores de seguimiento y balanceo lateral.
+"""Plots of the LIPM/ZMP walk (without PyBullet): top view with footprints, ZMP and CoM, tracking
+errors and lateral sway.
 
-Uso:
+Usage:
     python plot_walk_lipm.py
     python plot_walk_lipm.py --cycles 4 --out figs/reporte.png
 """
@@ -33,7 +33,7 @@ def run(cycles=3.0, T=1.5, step=0.08, height=0.04, w_com=1000.0, k_com=30.0):
     wbc = pwbc.WholeBodyController(model, data, dt=DT)
 
     qj0 = np.array([ppr.DEFAULT_ANGLES.get(n, 0.0) for n in names])
-    # Se calcula con el origen del link raíz (ver pi_plus_pin.base_com_lever).
+    # Computed with the origin of the root link (see pi_plus_pin.base_com_lever).
     dz_vec = np.array([0.0, 0.0, ppin.base_com_lever(model)[2]])
     bp = np.array([0.0, 0.0, ppr.START_HEIGHT]) - dz_vec
     bq = np.array([0.0, 0.0, 0.0, 1.0])
@@ -103,72 +103,72 @@ def report(r, out_path: Path, t_skip=1.5):
     t = r["t"]
     s = int(t_skip / DT)
     fig, ax = plt.subplots(2, 2, figsize=(13, 9))
-    fig.suptitle("Marcha LIPM/ZMP del PI Plus — informe de seguimiento", fontsize=14)
+    fig.suptitle("LIPM/ZMP walk of the PI Plus: tracking report", fontsize=14)
 
-    # (1) Planta (x-y)
+    # (1) Top view (x-y)
     a = ax[0, 0]
     for k in range(0, len(t), 30):
         for P, on in ((r["pL"][k], r["contact_L"][k]), (r["pR"][k], r["contact_R"][k])):
             if on:
                 a.add_patch(Polygon(plip.foot_rect(P), closed=True, fill=False,
                                     ec="0.75", lw=0.7))
-    a.plot(r["Z"][:, 0], r["Z"][:, 1], "-", color="crimson", lw=2, label="ZMP pedido")
+    a.plot(r["Z"][:, 0], r["Z"][:, 1], "-", color="crimson", lw=2, label="requested ZMP")
     zimp_p = r["zimp"].copy()
-    zimp_p[:int(0.25 / DT)] = np.nan   # recorta el transitorio inicial
+    zimp_p[:int(0.25 / DT)] = np.nan   # cuts the initial transient
     a.plot(zimp_p[:, 0], zimp_p[:, 1], "-", color="darkorange", lw=1.2,
-           label="ZMP implicito")
+           label="implicit ZMP")
     a.plot(r["com_h"][:, 0], r["com_h"][:, 1], "-", color="royalblue", lw=1.5,
-           label="CoM real")
+           label="real CoM")
     a.plot(r["com_ref"][:, 0], r["com_ref"][:, 1], "--", color="0.5", lw=1,
-           label="CoM referencia")
-    a.set_title("(1) Planta: huellas + ZMP + CoM")
+           label="reference CoM")
+    a.set_title("(1) Top view: footprints + ZMP + CoM")
     a.set_xlabel("x [m]"); a.set_ylabel("y [m]")
     a.axis("equal"); a.legend(fontsize=8); a.grid(alpha=0.3)
 
-    # (2) Errores vs tiempo
+    # (2) Errors vs time
     a = ax[0, 1]
-    a.plot(t, r["eL"] * 1000, label="pie L")
-    a.plot(t, r["eR"] * 1000, label="pie R")
+    a.plot(t, r["eL"] * 1000, label="foot L")
+    a.plot(t, r["eR"] * 1000, label="foot R")
     a.plot(t, r["ce"] * 1000, label="CoM")
     a.plot(t, r["ze"] * 1000, label="ZMP")
-    a.set_title("(2) Error de seguimiento (objetivo - logrado)")
+    a.set_title("(2) Tracking error (target - achieved)")
     a.set_xlabel("t [s]"); a.set_ylabel("error [mm]")
     a.legend(fontsize=8); a.grid(alpha=0.3)
 
-    # (3) Vaiven lateral
+    # (3) Lateral sway
     a = ax[1, 0]
     a.plot(t, r["Z"][:, 1] * 1000, color="crimson", label="ZMP y")
     a.plot(t, r["com_h"][:, 1] * 1000, color="royalblue", label="CoM y")
-    a.axhline(+82, color="0.6", ls=":", label="pies y=+/-82 mm")
+    a.axhline(+82, color="0.6", ls=":", label="feet y=+/-82 mm")
     a.axhline(-82, color="0.6", ls=":")
-    a.set_title("(3) Vaiven lateral: el ZMP va al pie de apoyo")
+    a.set_title("(3) Lateral sway: the ZMP goes to the stance foot")
     a.set_xlabel("t [s]"); a.set_ylabel("y [mm]")
     a.legend(fontsize=8); a.grid(alpha=0.3)
 
-    # (4) Resumen
+    # (4) Summary
     a = ax[1, 1]
     a.axis("off")
     ins = r["inside"][s:]
     lines = [
-        "RESUMEN (en regimen, sin el 1er ciclo)",
+        "SUMMARY (steady state, without the 1st cycle)",
         "",
         f"omega = {r['omega']:.2f} rad/s    z_c = {r['z_c']:.3f} m",
-        f"Error pies  L/R : {max(r['eL'][s:].max(), r['eR'][s:].max())*1000:6.1f} mm (max)",
-        f"Error CoM       : {r['ce'][s:].max()*1000:6.1f} mm (max) / "
-        f"{r['ce'][s:].mean()*1000:.1f} mm medio",
-        f"Error ZMP       : {r['ze'][s:].max()*1000:6.1f} mm (max) / "
-        f"{np.median(r['ze'][s:]):.1f} mm mediana",
+        f"Feet error  L/R : {max(r['eL'][s:].max(), r['eR'][s:].max())*1000:6.1f} mm (max)",
+        f"CoM error       : {r['ce'][s:].max()*1000:6.1f} mm (max) / "
+        f"{r['ce'][s:].mean()*1000:.1f} mm mean",
+        f"ZMP error       : {r['ze'][s:].max()*1000:6.1f} mm (max) / "
+        f"{np.median(r['ze'][s:]):.1f} mm median",
         "",
-        f"ZMP DENTRO del poligono: {ins.mean()*100:5.1f}% del tiempo",
-        f"ZMP FUERA  del poligono: {(1-ins.mean())*100:5.1f}%  "
-        f"({int((1-ins).sum())} pasos de {len(ins)})",
+        f"ZMP INSIDE the polygon : {ins.mean()*100:5.1f}% of the time",
+        f"ZMP OUTSIDE the polygon: {(1-ins.mean())*100:5.1f}%  "
+        f"({int((1-ins).sum())} steps of {len(ins)})",
         "",
-        "Interpretacion:",
-        " - pies: casi exacto (WBC con peso alto)",
-        " - CoM: sigue al LIPM con pocos mm",
-        " - ZMP: el pico es en el cambio de apoyo; la mediana es ~0",
-        " - 'FUERA' indica pasos donde el ZMP saldria del pie",
-        "   (en esta sim cinematica no hay caida fisica)",
+        "Notes:",
+        " - feet: almost exact (WBC with a high weight)",
+        " - CoM: follows the LIPM within a few mm",
+        " - ZMP: the peak is at the support change; the median is ~0",
+        " - 'OUTSIDE' marks steps where the ZMP would leave the foot",
+        "   (this kinematic simulation has no physical fall)",
     ]
     a.text(0.0, 1.0, "\n".join(lines), va="top", ha="left", fontsize=10,
            family="monospace")
@@ -181,7 +181,7 @@ def report(r, out_path: Path, t_skip=1.5):
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Informe grafico de la marcha LIPM/ZMP")
+    ap = argparse.ArgumentParser(description="Plot report of the LIPM/ZMP walk")
     ap.add_argument("--cycles", type=float, default=3.0)
     ap.add_argument("--out", default="figs/walk_lipm_reporte.png")
     args = ap.parse_args()
@@ -189,8 +189,8 @@ def main() -> None:
     r = run(cycles=args.cycles)
     path = report(r, Path(args.out))
     s = int(1.5 / DT)
-    print(f"Informe guardado en: {path}")
-    print(f"  ZMP fuera del poligono: {(1 - r['inside'][s:].mean()) * 100:.1f}% del tiempo")
+    print(f"Report saved to: {path}")
+    print(f"  ZMP outside the polygon: {(1 - r['inside'][s:].mean()) * 100:.1f}% of the time")
 
 
 if __name__ == "__main__":

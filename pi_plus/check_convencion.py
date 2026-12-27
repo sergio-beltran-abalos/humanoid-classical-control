@@ -1,14 +1,14 @@
-"""Compara dónde ubican la base Pinocchio y PyBullet.
+"""Compare where Pinocchio and PyBullet place the base.
 
-Pinocchio usa el origen del link raíz; PyBullet usa su centro de masa, que en este
-robot está 56.45 mm más arriba. Si no se convierte entre los dos, el plan de marcha
-queda 56 mm por encima del robot simulado.
+Pinocchio uses the origin of the root link; PyBullet uses its center of mass, which in this
+robot is 56.45 mm higher. Without converting between them, the walking plan is 56 mm above
+the simulated robot.
 
     PyBullet -> Pinocchio :  frame = com - R @ base_com_lever
 
-El script mide la diferencia con y sin la conversión.
+The script measures the difference with and without the conversion.
 
-Uso:
+Usage:
     python check_convencion.py
 """
 
@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import numpy as np
 
-try:  # antes de usar numpy (ver pi_plus_pin)
+try:  # before using numpy (see pi_plus_pin)
     import proxsuite  # noqa: F401
 except Exception:  # pragma: no cover
     pass
@@ -36,10 +36,10 @@ def main() -> int:
     ids = ppin.joint_ids(model)
     names = ppin.joint_names(model)
     lever = ppin.base_com_lever(model)
-    print(f"START_HEIGHT      = {ppr.START_HEIGHT:.6f} m  (centro de masa del link raiz)")
+    print(f"START_HEIGHT      = {ppr.START_HEIGHT:.6f} m  (center of mass of the root link)")
     print(f"base_com_lever    = {np.round(1000 * lever, 4)} mm  "
-          f"(CoM menos FRAME, en el frame del link raiz)")
-    print(f"  -> el FRAME esta {1000 * lever[2]:.4f} mm por DEBAJO del CoM\n")
+          f"(CoM minus FRAME, in the root link frame)")
+    print(f"  -> the FRAME is {1000 * lever[2]:.4f} mm BELOW the CoM\n")
 
     pbuf.connect(pbuf.DIRECT)
     pbuf.setAdditionalSearchPath(pybullet_data.getDataPath())
@@ -64,18 +64,18 @@ def main() -> int:
     d0 = min(c[8] for c in pbuf.getClosestPoints(robot, plane, 1.0))
 
     print("[PyBullet]")
-    print(f"  getBasePositionAndOrientation().z = {pos[2]:.6f} m  (el robot entero "
-          f"esta colocado con su CoM ahi)")
+    print(f"  getBasePositionAndOrientation().z = {pos[2]:.6f} m  (the whole robot "
+          f"is placed with its CoM there)")
     for nm in PIES:
         print(f"  getLinkState({nm})[4] (FRAME) z = "
               f"{pbuf.getLinkState(robot, lmap[nm])[4][2]:.6f} m")
-    print(f"  suela: min(contactDistance) = {1000 * d0:+.3f} mm  "
-          f"(sobre el piso, como debe estar)\n")
+    print(f"  sole: min(contactDistance) = {1000 * d0:+.3f} mm  "
+          f"(on the ground, as it should be)\n")
 
     peor = {}
-    for etiqueta, base_pos in (("sin conversion",
+    for etiqueta, base_pos in (("without conversion",
                                 np.asarray(pos, float)),
-                               ("con conversion",
+                               ("with conversion",
                                 pdyn.base_frame_from_com(model, pos, R))):
         q = ppin.q_from_state(model, base_pos, quat, qj, ids)
         ppin.update_kinematics(model, data, q)
@@ -86,30 +86,30 @@ def main() -> int:
             fid = model.getFrameId(nm)
             p_pin, _ = ppin.frame_pose(data, fid)
             p_pb = np.array(pbuf.getLinkState(robot, lmap[nm])[4], float)
-            # Lo que decide la convencion es z (la base esta ahi).  En x,y se
-            # suma ademas una diferencia de ~1 mm entre el importador de URDF de
-            # Pinocchio y el de PyBullet (ver la nota al final).
+            # What decides the convention is z (the base is there).  In x,y there is
+            # also a difference of ~1 mm between the URDF importers of Pinocchio and
+            # PyBullet (see the note at the end).
             difs.append(abs(p_pin[2] - p_pb[2]))
             print(f"  frame {nm:20s} Pinocchio = "
                   f"{np.round(1000 * p_pin, 3)}")
             print(f"  {'':20s} PyBullet  = {np.round(1000 * p_pb, 3)}   "
                   f"dif (mm) = {np.round(1000 * (p_pin - p_pb), 3)}")
         peor[etiqueta] = max(difs)
-        print(f"  -> discrepancia maxima en z: {1000 * peor[etiqueta]:.3f} mm\n")
+        print(f"  -> maximum difference in z: {1000 * peor[etiqueta]:.3f} mm\n")
 
     pbuf.disconnect()
 
-    mal = 1000 * peor["sin conversion"]
-    bien = 1000 * peor["con conversion"]
+    mal = 1000 * peor["without conversion"]
+    bien = 1000 * peor["with conversion"]
     print("=" * 72)
-    print(f"  Sin convertir: {mal:7.3f} mm")
-    print(f"  Convirtiendo : {bien:7.3f} mm")
+    print(f"  Without converting: {mal:7.3f} mm")
+    print(f"  Converting        : {bien:7.3f} mm")
     ok = bien < 0.5 and mal > 50.0
-    print(f"  {'La conversion es correcta.' if ok else 'REVISAR la conversion.'}")
+    print(f"  {'The conversion is correct.' if ok else 'CHECK the conversion.'}")
     print("=" * 72)
     print()
-    print("  En x, y quedan ~1-2 mm en los tobillos: PyBullet y Pinocchio leen el URDF")
-    print("  con una pequena diferencia que se acumula en la cadena de la pierna.")
+    print("  In x, y there are ~1-2 mm at the ankles: PyBullet and Pinocchio read the URDF")
+    print("  with a small difference that accumulates along the leg chain.")
     return 0 if ok else 1
 
 

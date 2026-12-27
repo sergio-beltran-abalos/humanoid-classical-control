@@ -1,18 +1,18 @@
 """
-Optimización de trayectorias (sílabo 6.7).
+Trajectory optimization (syllabus 6.7).
 
-1) Salto (en el lugar o hacia adelante) con modelos simplificados (sílabo 6.4.5; notas 07):
-   Fases de duración fija: apoyo (agacharse e impulsarse) -> vuelo -> aterrizaje.
-   a) Vertical, masa puntual:     m z'' = f_z - m g        (f_z = 0 en el vuelo)
-   b) Horizontal, péndulo invertido de altura variable (VHIP, notas 07 sección 5.2):
+1) Jump (in place or forward) with simplified models (syllabus 6.4.5; notes 07):
+   Phases of fixed duration: stance (squat and push off) -> flight -> landing.
+   a) Vertical, point mass:       m z'' = f_z - m g        (f_z = 0 in flight)
+   b) Horizontal, variable-height inverted pendulum (VHIP, notes 07 section 5.2):
                                   x'' = w(t)^2 (x - p),    w(t)^2 = f_z / (m z)
-      con p = CdP (dentro del pie) y w(t) conocido del paso a). En el vuelo w = 0.
-   Cada problema es lineal y se transcribe de dos formas (transcripción directa, 6.7.1):
-     - colocación directa (6.7.3), regla trapezoidal: variables = estados y controles en cada
-       nodo; la dinámica es una restricción de igualdad entre nodos consecutivos;
-     - shooting directo simple (6.7.2): variables = solo los controles; los estados se obtienen
-       integrando la dinámica desde el estado inicial (funciones afines de los controles).
-   Ambas dan el mismo QP (ProxQP) y la misma solución; cambia el tamaño y la estructura.
+      with p = CoP (inside the foot) and w(t) known from step a). In flight w = 0.
+   Each problem is linear and is transcribed in two ways (direct transcription, 6.7.1):
+     - direct collocation (6.7.3), trapezoidal rule: variables = states and controls at each node;
+       the dynamics is an equality constraint between consecutive nodes;
+     - simple direct shooting (6.7.2): variables = only the controls; the states come from
+       integrating the dynamics from the initial state (affine functions of the controls).
+   Both give the same QP (ProxQP) and the same solution; size and structure change.
 """
 import numpy as np
 import pinocchio as pin
@@ -22,18 +22,18 @@ G = 9.81
 
 
 # ----------------------------------------------------------------------------
-# Transcripción de un sistema lineal  dx/dt = A_k x + B_k u + d_k  (estado 2, control 1)
+# Transcription of a linear system  dx/dt = A_k x + B_k u + d_k  (state 2, control 1)
 # ----------------------------------------------------------------------------
 def transcribir(A, B, d, dt, x0, xN, lo_x, hi_x, lo_u, hi_u, w_u, u_ref, w_du, metodo, fila_x=None, cota_x=None):
     """
     min  sum_k w_u[k] (u_k - u_ref[k])^2 + sum_k w_du[k] (u_k+1 - u_k)^2
-    s.a. dinámica (trapezoidal), x_0 = x0, x_N = xN, lo_x <= x_k <= hi_x, lo_u <= u_k <= hi_u
-         y, si se da, fila_x[k] . x_k <= cota_x[k]   (una restricción lineal del estado por nodo)
-    A: (N+1, 2, 2), B: (N+1, 2), d: (N+1, 2), cotas por nodo.
-    Devuelve (X (N+1, 2), U (N+1), número de variables).
+    s.t. dynamics (trapezoidal), x_0 = x0, x_N = xN, lo_x <= x_k <= hi_x, lo_u <= u_k <= hi_u
+         and, if given, fila_x[k] . x_k <= cota_x[k]   (one linear state constraint per node)
+    A: (N+1, 2, 2), B: (N+1, 2), d: (N+1, 2), bounds per node.
+    Returns (X (N+1, 2), U (N+1), number of variables).
     """
     n = len(A)
-    # costo en u
+    # cost on u
     Hu = np.diag(w_u).astype(float)
     gu = -w_u*u_ref
     for k in range(n - 1):
@@ -41,11 +41,11 @@ def transcribir(A, B, d, dt, x0, xN, lo_x, hi_x, lo_u, hi_u, w_u, u_ref, w_du, m
     I = np.eye(2)
     if fila_x is None:
         fila_x, cota_x = np.zeros((n, 2)), np.ones(n)
-    Fx = np.zeros((n, 2*n))                                   # fila_x[k] . x_k  como matriz sobre [x_0 ... x_N]
+    Fx = np.zeros((n, 2*n))                                   # fila_x[k] . x_k  as a matrix on [x_0 ... x_N]
     for k in range(n):
         Fx[k, 2*k:2*k + 2] = fila_x[k]
     if metodo == "colocacion":
-        nz = 3*n                                              # [x (2), u] por nodo
+        nz = 3*n                                              # [x (2), u] per node
         ix, iu = (lambda k: 3*k), (lambda k: 3*k + 2)
         Aeq, beq = [], []
         for k in range(n - 1):                                # x+ - x - dt/2 (f_k + f_k+1) = 0
@@ -67,7 +67,7 @@ def transcribir(A, B, d, dt, x0, xN, lo_x, hi_x, lo_u, hi_u, w_u, u_ref, w_du, m
                 np.r_[hi_x.ravel(), hi_u, cota_x])
         Z = z.reshape(n, 3)
         return Z[:, :2], Z[:, 2], nz
-    # shooting directo simple: x_k = Gam_k U + w_k
+    # simple direct shooting: x_k = Gam_k U + w_k
     Gam, w = np.zeros((2*n, n)), np.zeros(2*n)
     w[:2] = x0
     for k in range(n - 1):
@@ -87,7 +87,7 @@ def _qp(H, g, A, b, C, l, u):
     qp = proxsuite.proxqp.dense.QP(H.shape[0], A.shape[0], C.shape[0], False)
     qp.settings.eps_abs = 1e-8
     qp.settings.max_iter = 20000
-    qp.settings.eps_primal_inf = 1e-12            # que no declare infactible antes de tiempo
+    qp.settings.eps_primal_inf = 1e-12            # so that it does not report infeasibility too early
     qp.settings.eps_dual_inf = 1e-12
     qp.settings.verbose = False
     qp.init(H, g, A, b, C, np.nan_to_num(l, neginf=-1e20), np.nan_to_num(u, posinf=1e20))
@@ -97,26 +97,26 @@ def _qp(H, g, A, b, C, l, u):
 
 
 # ----------------------------------------------------------------------------
-# Salto hacia adelante
+# Forward jump
 # ----------------------------------------------------------------------------
 class PlanSalto:
     def __init__(self, masa, c0, x_pie, dx, T_apoyo=0.7, T_vuelo=0.08, T_aterrizaje=0.7, dt=0.01,
                  z_min=0.38, z_max=0.44, vz_lim=(0.41, 7.5, 0.433), pie=(-0.06, 0.07)):
         """
-        masa; c0 = (x0, z0) CdM inicial; x_pie: x del centro de los pies al inicio;
-        dx: avance (los pies aterrizan dx más adelante);
-        z_min, z_max: alturas del CdM alcanzables por las piernas en el apoyo;
-        vz_lim = (v0, k, z_ref): velocidad vertical máxima del CdM  vz <= 0.85 (v0 + k (z_ref - z)),
-          ajustada con los límites de velocidad de los motores (5.5 rad/s): con las piernas
-          dobladas el CdM puede subir más rápido que con las piernas casi rectas;
-        pie: rango del CdP respecto del centro del pie [m] (talón, punta), con margen.
+        masa; c0 = (x0, z0) initial CoM; x_pie: x of the center of the feet at the start;
+        dx: advance (the feet land dx further ahead);
+        z_min, z_max: CoM heights that the legs can reach in stance;
+        vz_lim = (v0, k, z_ref): maximum vertical velocity of the CoM  vz <= 0.85 (v0 + k (z_ref - z)),
+          fitted with the motor speed limits (5.5 rad/s): with bent legs the CoM can rise faster than
+          with almost straight legs;
+        pie: CoP range from the center of the foot [m] (heel, toe), with margin.
         """
         self.m, self.dt, self.dx = masa, dt, dx
         self.x0, self.z0, self.x_pie = c0[0], c0[1], x_pie
         n1, n2, n3 = (int(round(T/dt)) for T in (T_apoyo, T_vuelo, T_aterrizaje))
         self.N = n1 + n2 + n3
         self.t = dt*np.arange(self.N + 1)
-        # fase de cada nodo: 0 apoyo, 1 vuelo, 2 aterrizaje
+        # phase of each node: 0 stance, 1 flight, 2 landing
         self.fase = np.r_[np.zeros(n1 + 1), np.ones(n2 - 1), 2*np.ones(n3 + 1)].astype(int)
         self.t_despegue, self.t_contacto = n1*dt, (n1 + n2)*dt
         self.z_min, self.z_max, self.vz_lim, self.pie = z_min, z_max, vz_lim, pie
@@ -124,7 +124,7 @@ class PlanSalto:
     def resolver(self, metodo="colocacion"):
         n, m, apoyo = self.N + 1, self.m, self.fase != 1
         uno = np.ones(n)
-        # ---- a) vertical: x = [z, vz], u = f_z/(m g) (en pesos corporales: QP bien escalado) ----
+        # ---- a) vertical: x = [z, vz], u = f_z/(m g) (in body weights: well-scaled QP) ----------
         A = np.tile([[0.0, 1.0], [0.0, 0.0]], (n, 1, 1))
         B = np.tile([0.0, G], (n, 1))
         d = np.tile([0.0, -G], (n, 1))
@@ -138,11 +138,11 @@ class PlanSalto:
         Xz, fz, nv1 = transcribir(A, B, d, self.dt, [self.z0, 0], [self.z0, 0], lo_x, hi_x, lo_u, hi_u,
                                   apoyo*1.0, uno, w_du, metodo, fila, cota)
         fz = m*G*np.maximum(fz, 0.0)
-        # ---- b) horizontal (VHIP): x = [x, vx], u = p (CdP) ----
+        # ---- b) horizontal (VHIP): x = [x, vx], u = p (CoP) ----
         w2 = fz/(m*Xz[:, 0])
         A = np.zeros((n, 2, 2)); A[:, 0, 1] = 1.0; A[:, 1, 0] = w2
         B = np.zeros((n, 2)); B[:, 1] = -w2
-        centro = self.x_pie + np.where(self.fase == 2, self.dx, 0.0)     # centro de los pies de cada fase
+        centro = self.x_pie + np.where(self.fase == 2, self.dx, 0.0)     # center of the feet in each phase
         lo_u = np.where(apoyo, centro + self.pie[0], -1e3)
         hi_u = np.where(apoyo, centro + self.pie[1], 1e3)
         lo_x, hi_x = np.full((n, 2), -np.inf), np.full((n, 2), np.inf)
@@ -155,32 +155,31 @@ class PlanSalto:
 
     @staticmethod
     def interpolar(sol, t):
-        """ CdM, velocidad, aceleración y fuerza (x, z) en el instante t (interpolación lineal) """
+        """ CoM, velocity, acceleration and force (x, z) at time t (linear interpolation) """
         k = int(np.clip(np.searchsorted(sol["t"], t) - 1, 0, len(sol["t"]) - 2))
         s = np.clip((t - sol["t"][k])/(sol["t"][k + 1] - sol["t"][k]), 0, 1)
         return [(1 - s)*sol[n][k] + s*sol[n][k + 1] for n in ("c", "dc", "ddc", "f")]
 
 
 # ----------------------------------------------------------------------------
-# 2) iLQR (sílabo 6.7.4) para el golpe de una pierna
+# 2) iLQR (syllabus 6.7.4) for a one-leg kick
 # ----------------------------------------------------------------------------
 class PiernaILQR:
     """
-    Modelo de una pierna con la pelvis fija (las demás articulaciones bloqueadas):
-        M(q) q'' + h(q, q') = tau,   q = [cadera pitch, rodilla, tobillo pitch]
-    discretizado con Euler semi-implícito (dt). El iLQR minimiza
-        J = sum_k [w_u |u_k|^2 + w_lim |exceso_k|^2 + w_piso |hundimiento_k|^2]
+    Model of a leg with a fixed pelvis (the other joints are locked):
+        M(q) q'' + h(q, q') = tau,   q = [hip pitch, knee, ankle pitch]
+    discretized with semi-implicit Euler (dt). iLQR minimizes
+        J = sum_k [w_u |u_k|^2 + w_lim |excess_k|^2 + w_floor |sink_k|^2]
             + w_p |p(q_N) - p*|^2 + w_vel |J(q_N) q'_N - v*|^2
-    (exceso = lo que q y q' se pasan de sus límites; hundimiento = cuánto bajan la punta o el
-     talón de la altura mínima sobre el piso: restricciones suaves)
-    (p: punto del pie que golpea, en el marco de la pelvis). Cada iteración: pasada hacia atrás
-    (Riccati de la aproximación lineal-cuadrática, como un LQR variante en el tiempo) y pasada
-    hacia adelante con búsqueda lineal. Devuelve la trayectoria (q, q', u) y las ganancias K_k
-    de la realimentación local  u = u_k + K_k (x - x_k).
+    (excess = how much q and q' go over their limits; sink = how far the toe or heel go below the minimum
+     height above the ground: soft constraints)
+    (p: point of the foot that hits, in the pelvis frame). Each iteration: backward pass (Riccati of the
+    linear-quadratic approximation, like a time-varying LQR) and forward pass with line search. Returns
+    the trajectory (q, q', u) and the gains K_k of the local feedback  u = u_k + K_k (x - x_k).
     """
     def __init__(self, urdf, articulaciones, q_resto, marco_padre, offset, suela=(), R_pelvis=np.eye(3), dt=0.01):
-        """ offset: punto que golpea; suela: puntos de la planta (punta, talón) que no deben tocar el piso """
-        modelo = pin.buildModelFromUrdf(urdf)                  # base fija en la pelvis
+        """ offset: point that hits; suela: points of the sole (toe, heel) that must not touch the ground """
+        modelo = pin.buildModelFromUrdf(urdf)                  # fixed base at the pelvis
         bloquear = [modelo.getJointId(n) for n in modelo.names[1:] if n not in articulaciones]
         self.model = pin.buildReducedModel(modelo, bloquear, q_resto)
         fp = self.model.getFrameId(marco_padre)
@@ -201,7 +200,7 @@ class PiernaILQR:
         return self.data.oMf[self.fid].translation.copy(), J
 
     def paso(self, x, u):
-        """ x+ = f(x, u) y sus Jacobianos A = df/dx, B = df/du """
+        """ x+ = f(x, u) and its Jacobians A = df/dx, B = df/du """
         n, dt = self.n, self.dt
         q, v = x[:n], x[n:]
         pin.computeABADerivatives(self.model, self.data, q, v, u)
@@ -216,7 +215,7 @@ class PiernaILQR:
         return np.r_[q + dt*v1, v1], A, B
 
     def hundimiento(self, q):
-        """ Cuánto baja cada punto de la suela de z_min (0 si está más arriba) y sus Jacobianos en z """
+        """ How far each point of the sole goes below z_min (0 if it is higher) and its Jacobians in z """
         pin.framesForwardKinematics(self.model, self.data, q)
         pin.computeJointJacobians(self.model, self.data, q)
         r, Jz = [], []
@@ -228,18 +227,18 @@ class PiernaILQR:
     def resolver(self, q0, p_obj, v_obj, N, dq_max=5.0, q_lim=None, z_min=-np.inf, w_u=1e-3, w_lim=(1e2, 1e3, 1e4),
                  w_piso=(1e2, 1e3, 1e4), w_p=1e4, w_vel=1e2, iteraciones=60, U_inicial=None):
         """
-        Empieza quieto en q0 y termina con el punto de golpe en p_obj a la velocidad v_obj.
-        q_lim = (q_min, q_max) articulares; z_min: altura mínima de la suela en el marco de la pelvis
-        (piso + margen). Los límites entran como costos (restricciones suaves) con pesos w_lim y w_piso
-        que crecen por etapas (continuación: cada etapa parte de la solución de la anterior).
-        U_inicial: torques de una solución anterior (arranque en caliente: solo la última etapa).
-        Devuelve X, U y la historia [error de posición, error de velocidad] del golpe en cada iteración.
+        Starts at rest at q0 and ends with the impact point at p_obj with velocity v_obj.
+        q_lim = (q_min, q_max) of the joints; z_min: minimum height of the sole in the pelvis frame
+        (ground + margin). The limits enter as costs (soft constraints) with weights w_lim and w_piso that
+        grow by stages (continuation: each stage starts from the solution of the previous one).
+        U_inicial: torques of a previous solution (warm start: only the last stage).
+        Returns X, U and the history [position error, velocity error] of the impact at each iteration.
         """
         n = self.n
         self.z_min = z_min
         x0 = np.r_[q0, np.zeros(n)]
         g0 = pin.computeGeneralizedGravity(self.model, self.data, np.asarray(q0, float))
-        U = np.tile(g0, (N, 1))                                # inicio: la pierna quieta (compensa la gravedad)
+        U = np.tile(g0, (N, 1))                                # start: the leg at rest (compensates gravity)
         if U_inicial is not None:
             U, w_lim, w_piso = U_inicial.copy(), w_lim[-1:], w_piso[-1:]
         X = self._simular(x0, U)
@@ -258,10 +257,10 @@ class PiernaILQR:
         costo = self._costo(X, U, p_obj, v_obj, w_u, w_p, w_vel)
         mu = 1e-6
         for _ in range(iteraciones):
-            # ---- pasada hacia atrás ----
+            # ---- backward pass ---------
             AB = [self.paso(X[k], U[k])[1:] for k in range(N)]
             Vx, Vxx = self._costo_final_derivadas(X[-1], p_obj, v_obj, w_p, w_vel)
-            _, lx, lxx = self._costo_estado(X[-1])                # los límites también valen en el último nodo
+            _, lx, lxx = self._costo_estado(X[-1])                # the limits also hold at the last node
             Vx, Vxx = Vx + lx, Vxx + lxx
             ks, Ks = np.zeros((N, n)), np.zeros((N, n, 2*n))
             for k in reversed(range(N)):
@@ -276,7 +275,7 @@ class PiernaILQR:
                 Vx = Qx + Ks[k].T @ Quu @ ks[k] + Ks[k].T @ Qu + Qux.T @ ks[k]
                 Vxx = Qxx + Ks[k].T @ Quu @ Ks[k] + Ks[k].T @ Qux + Qux.T @ Ks[k]
                 Vxx = (Vxx + Vxx.T)/2
-            # ---- pasada hacia adelante con búsqueda lineal ----
+            # ---- forward pass with line search ----------------
             for alfa in (1.0, 0.5, 0.25, 0.1, 0.03):
                 Xn, Un = np.zeros_like(X), np.zeros_like(U)
                 Xn[0] = x0
@@ -312,10 +311,10 @@ class PiernaILQR:
         return np.r_[p - p_obj, J @ x[n:] - v_obj], J
 
     def _costo_estado(self, x):
-        """ Costo de los límites en un nodo (lo que se pasa de cada límite, al cuadrado), gradiente y hessiano """
+        """ Cost of the limits at a node (squared excess over each limit), gradient and Hessian """
         n, L = self.n, self.lim
         q, v = x[:n], x[n:]
-        e = np.zeros(2*n)                                      # exceso sobre los límites de q y q'
+        e = np.zeros(2*n)                                      # excess over the limits of q and q'
         e[n:] = np.sign(v)*np.maximum(np.abs(v) - L["dq_max"], 0)
         if L["q_lim"] is not None:
             e[:n] = np.minimum(q - L["q_lim"][0], 0) + np.maximum(q - L["q_lim"][1], 0)
@@ -335,10 +334,10 @@ class PiernaILQR:
                 + w_p*r[:3] @ r[:3] + w_vel*r[3:] @ r[3:])
 
     def _costo_final_derivadas(self, x, p_obj, v_obj, w_p, w_vel):
-        """ Gauss-Newton: gradiente R^T W r y hessiano R^T W R del costo final """
+        """ Gauss-Newton: gradient R^T W r and Hessian R^T W R of the final cost """
         n = self.n
         r, J = self._residuo_final(x, p_obj, v_obj)
-        dJv = np.zeros((3, n))                                 # d(J v)/dq por diferencias finitas
+        dJv = np.zeros((3, n))                                 # d(J v)/dq by finite differences
         for i in range(n):
             dq = np.zeros(n); dq[i] = 1e-6
             dJv[:, i] = (self.punto(x[:n] + dq)[1] @ x[n:] - J @ x[n:])/1e-6

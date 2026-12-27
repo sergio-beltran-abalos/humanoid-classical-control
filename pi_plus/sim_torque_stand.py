@@ -1,14 +1,14 @@
-"""El PI Plus de pie, controlado por torque.
+"""The PI Plus standing, controlled by torque.
 
-La base está libre y solo la sostienen las fuerzas de contacto. Los torques salen
-del QP de pi_plus_dyn.TorqueWBC.
+The base is free and only the contact forces hold it. The torques come from the QP of
+pi_plus_dyn.TorqueWBC.
 
-Uso:
-    python sim_torque_stand.py --check          # verifica modelo y torques
-    python sim_torque_stand.py --headless       # 6 s de pie, con métricas
-    python sim_torque_stand.py                  # con ventana
-    python sim_torque_stand.py --push 0.25      # empujón a la base [m/s]
-    python sim_torque_stand.py --tau-max 5      # con menos torque disponible
+Usage:
+    python sim_torque_stand.py --check          # check model and torques
+    python sim_torque_stand.py --headless       # 6 s standing, with metrics
+    python sim_torque_stand.py                  # with window
+    python sim_torque_stand.py --push 0.25      # push on the base [m/s]
+    python sim_torque_stand.py --tau-max 5      # with less torque available
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ import time
 
 import numpy as np
 
-# proxsuite va antes de numpy (ver pi_plus_pin)
+# proxsuite goes before numpy (see pi_plus_pin)
 try:  # pragma: no cover
     import proxsuite  # noqa: F401
 except Exception:  # pragma: no cover
@@ -36,17 +36,17 @@ DT = 1.0 / 240.0
 G = 9.81
 DRAW_EVERY = 4
 
-# La postura cubre las 24 articulaciones: las piernas también necesitan realimentación.
+# The posture covers the 24 joints: the legs also need feedback.
 
 
 # ---------------------------------------------------------------------------
-# 1) Escena
+# 1) Scene
 # ---------------------------------------------------------------------------
 def montar(args):
-    """Carga el robot, con las inercias del URDF, y el piso."""
+    """Load the robot, with the URDF inertias, and the ground."""
     cid = ppr.connect(gui=not args.headless)
     if not args.headless and cid < 0:
-        print("  (no se pudo abrir la GUI: se sigue en modo DIRECT)")
+        print("  (the GUI could not be opened: continuing in DIRECT mode)")
         cid = ppr.connect(gui=False)
         args.headless = True
     pbuf.setTimeStep(DT)
@@ -56,7 +56,7 @@ def montar(args):
     pbuf.setPhysicsEngineParameter(numSolverIterations=100,
                                    deterministicOverlappingPairs=1)
 
-    # inercias del URDF, no de las mallas
+    # inertias from the URDF, not from the meshes
     flags = pbuf.URDF_USE_INERTIA_FROM_FILE if args.inertia_file else 0
     robot = pbuf.loadURDF(ppr.build_pybullet_urdf(),
                           [0.0, 0.0, ppr.START_HEIGHT], useFixedBase=False,
@@ -72,10 +72,10 @@ def montar(args):
                             restitution=0.0)
     pbuf.setPhysicsEngineParameter(enableConeFriction=1)
 
-    # Pose "de pie" del fabricante; el resto de joints a 0.
+    # "Standing" pose of the manufacturer; the other joints at 0.
     jmap = ppr.joint_map(robot)
 
-    # PyBullet no lee el amortiguamiento del URDF (ver pi_plus_robot.joint_damping).
+    # PyBullet does not read the damping from the URDF (see pi_plus_robot.joint_damping).
     damp = ppr.joint_damping()
     for nm, d in damp.items():
         if nm in jmap:
@@ -90,23 +90,23 @@ def montar(args):
     pbuf.resetDebugVisualizerCamera(1.1, 45, -12, [0, 0, 0.3])
     pbuf.configureDebugVisualizer(pbuf.COV_ENABLE_RENDERING, 1)
     h, d = asentar(robot, plane, args)
-    print(f"  Base colocada a z={h:.5f} m (CoM) para que la suela quede a "
-          f"{1000 * args.gap:.1f} mm del piso (medido: {1000 * d:.1f} mm antes)")
+    print(f"  Base placed at z={h:.5f} m (CoM) so that the sole is "
+          f"{1000 * args.gap:.1f} mm above the ground (measured before: {1000 * d:.1f} mm)")
     return cid, robot, plane, foot_links
 
 
 def asentar(robot, plane, args, h0=None):
-    """Apoya la suela en el piso, midiendo la distancia con getClosestPoints."""
+    """Rest the sole on the ground, measuring the distance with getClosestPoints."""
     h0 = ppr.START_HEIGHT if h0 is None else h0
     g = args.gravity
-    pbuf.setGravity(0, 0, 0)                 # que no se caiga mientras medimos
+    pbuf.setGravity(0, 0, 0)                 # so that it does not fall during the measurement
     pbuf.resetBasePositionAndOrientation(robot, [0, 0, h0], [0, 0, 0, 1])
     pbuf.resetBaseVelocity(robot, [0, 0, 0], [0, 0, 0])
     pbuf.stepSimulation()
     cps = pbuf.getClosestPoints(robot, plane, 1.0)
     d = min((c[8] for c in cps), default=None)
     if d is None:
-        print("  (no se pudo medir la suela; se usa START_HEIGHT)")
+        print("  (the sole could not be measured; START_HEIGHT is used)")
         pbuf.setGravity(0, 0, -g)
         return h0, float("nan")
     h = h0 + (args.gap - d)
@@ -118,29 +118,29 @@ def asentar(robot, plane, args, h0=None):
 
 
 # ---------------------------------------------------------------------------
-# 2) Lectura del estado real
+# 2) Reading of the real state
 # ---------------------------------------------------------------------------
 def leer_estado(robot, model, ids, pb_ids):
-    """Estado medido (q, nu, base_com, base_quat), en la convención de Pinocchio."""
+    """Measured state (q, nu, base_com, base_quat), in the Pinocchio convention."""
     return pdyn.estado_pybullet(model, pbuf, robot, ids, pb_ids)
 
 
 # ---------------------------------------------------------------------------
-# 3) Verificaciones (modelo dinamico y actuador de par)
+# 3) Checks (dynamic model and torque actuator)
 # ---------------------------------------------------------------------------
 def verificar(robot, plane, model, data, ids, pb_ids, args):
-    """Compara masa, CoM y dinámica con PyBullet, y prueba el control por torque."""
+    """Compare mass, CoM and dynamics with PyBullet, and test the torque control."""
     q, nu, _, _ = pdyn.estado_pybullet(model, pbuf, robot, ids, pb_ids)
     chk = pdyn.check_vs_pybullet(pbuf, robot, model, data, q)
-    print("  --- Dinamica DIRECTA (un paso de PyBullet vs Pinocchio) ---")
+    print("  --- FORWARD dynamics (one step, PyBullet vs Pinocchio) ---")
     dd = pdyn.verificar_dinamica_directa(pbuf, robot, model, data, pb_ids, DT)
 
-    # --- el actuador de par funciona? -----------------------------------
+    # --- does the torque actuator work? ---------------------------------
     jmap = ppr.joint_map(robot)
     jt = jmap["l_calf_joint"]
     jname = pbuf.getJointInfo(robot, jt)[1].decode()
     v0 = pbuf.getJointState(robot, jt)[1]
-    pbuf.setGravity(0, 0, 0)                     # aislar: sin gravedad
+    pbuf.setGravity(0, 0, 0)                     # isolated: without gravity
     for i in pb_ids:
         pbuf.resetJointState(robot, i, 0.0, targetVelocity=0.0)
     pbuf.setJointMotorControlArray(robot, pb_ids, pbuf.VELOCITY_CONTROL,
@@ -154,11 +154,11 @@ def verificar(robot, plane, model, data, ids, pb_ids, args):
         pbuf.stepSimulation()
     v1 = pbuf.getJointState(robot, jt)[1]
     pbuf.setGravity(0, 0, -args.gravity)
-    print(f"  --- Actuador: par {T:+.1f} N*m en {jname} -> dq {v0:+.4f} a "
+    print(f"  --- Actuator: torque {T:+.1f} N*m at {jname} -> dq {v0:+.4f} to "
           f"{v1:+.4f} rad/s: TORQUE_CONTROL "
-          f"{'funciona' if abs(v1) > 1e-3 else 'NO tiene efecto'} ---")
+          f"{'works' if abs(v1) > 1e-3 else 'has NO effect'} ---")
 
-    # restaurar la pose de pie
+    # restore the standing pose
     for nm, ang in ppr.DEFAULT_ANGLES.items():
         if nm in jmap:
             pbuf.resetJointState(robot, jmap[nm], ang)
@@ -169,7 +169,7 @@ def verificar(robot, plane, model, data, ids, pb_ids, args):
 
 
 # ---------------------------------------------------------------------------
-# 4) Simulacion
+# 4) Simulation
 # ---------------------------------------------------------------------------
 def simular(args):
     model, data = ppin.build_model()
@@ -180,7 +180,7 @@ def simular(args):
     jmap = ppr.joint_map(robot)
     pb_ids = [jmap[nm] for nm in names]
 
-    # Límites de torque del URDF. PyBullet recorta lo que los supere.
+    # Torque limits of the URDF. PyBullet clips whatever exceeds them.
     tl = np.array([pbuf.getJointInfo(robot, int(i))[10] for i in pb_ids], float)
     if args.tau_max > 0:
         tl = np.minimum(tl, args.tau_max)
@@ -188,7 +188,7 @@ def simular(args):
     if args.check:
         ok = verificar(robot, plane, model, data, ids, pb_ids, args)
         pbuf.disconnect()
-        print(f"\n  {'Verificacion correcta.' if ok[1] else 'REVISAR: algo no coincide.'}")
+        print(f"\n  {'All checks passed.' if ok[1] else 'CHECK: something does not match.'}")
         return None
 
     mass = float(ppin.total_mass(model))
@@ -202,7 +202,7 @@ def simular(args):
                          kp_orn=args.kp_orn, kd_orn=args.kd_orn,
                          kp_foot=args.kp_foot, kd_foot=args.kd_foot)
 
-    # --- referencias: congelar el estado inicial -------------------------
+    # --- references: freeze the initial state ----------------------------
     q0, nu0, _, _ = leer_estado(robot, model, ids, pb_ids)
     ppin.update_kinematics(model, data, q0)
     com0 = ppin.com_position(model, data, q0)
@@ -210,16 +210,16 @@ def simular(args):
     pR0, RR0 = ppin.frame_pose(data, wbc.fR)
     _, RB0 = ppin.frame_pose(data, wbc.fB)
     qj0 = ppin.qj_from_q(model, q0, ids)
-    mask = np.ones(len(ids), bool)     # postura: todos los joints (sin esto las
-    # piernas no tienen realimentacion de posicion y la base libre se desploma)
+    mask = np.ones(len(ids), bool)     # posture: all the joints (without this the
+    # legs have no position feedback and the free base collapses)
 
-    print(f"\nPI Plus de pie, control por torque")
-    print(f"  masa {mass:.2f} kg (peso {mass * G:.0f} N)   mu={args.mu:.2f}   "
-          f"tau_max: piernas {tl.max():.0f} N*m, brazos/cabeza {tl.min():.0f} N*m "
-          f"(del URDF)")
-    print(f"  CoM inicial: ({com0[0]:+.3f}, {com0[1]:+.3f}, {com0[2]:.3f}) m")
-    print(f"  pies: L({pL0[0]:+.3f},{pL0[1]:+.3f})  R({pR0[0]:+.3f},{pR0[1]:+.3f})")
-    print(f"  poligono de apoyo (pies unidos) cubre el CoM? "
+    print(f"\nPI Plus standing, torque control")
+    print(f"  mass {mass:.2f} kg (weight {mass * G:.0f} N)   mu={args.mu:.2f}   "
+          f"tau_max: legs {tl.max():.0f} N*m, arms/head {tl.min():.0f} N*m "
+          f"(from the URDF)")
+    print(f"  Initial CoM: ({com0[0]:+.3f}, {com0[1]:+.3f}, {com0[2]:.3f}) m")
+    print(f"  feet: L({pL0[0]:+.3f},{pL0[1]:+.3f})  R({pR0[0]:+.3f},{pR0[1]:+.3f})")
+    print(f"  does the support polygon (both feet) contain the CoM? "
           f"{plip.point_in_convex(com0[:2], plip.support_polygon([plip.foot_rect(pL0[:2]), plip.foot_rect(pR0[:2])]))}")
 
     fdL = pdyn.FootDes(p=pL0, R=RL0)
@@ -257,16 +257,16 @@ def simular(args):
                         com_des=(com0, np.zeros(3)), orn_des=RB0,
                         posture=(qj0, mask))
         if sol is None:
-            print(f"  *** el QP fallo en t={k * DT:.2f}s ***")
+            print(f"  *** the QP failed at t={k * DT:.2f}s ***")
             total = k
             break
         tau = sol["tau"]
 
-        # --- empujon real sobre la base --------------------------------
+        # --- real push on the base -------------------------------------
         if args.push != 0.0 and int(round(args.push_t / DT)) <= k < \
                 int(round(args.push_t / DT)) + push_len:
             Fp = mass * args.push / args.push_dur
-            # La fuerza se aplica en el centro de masa de la base para no añadir un momento.
+            # The force acts at the center of mass of the base so that it adds no moment.
             pbuf.applyExternalForce(robot, -1, [Fp, 0, 0], list(bpos),
                                     pbuf.WORLD_FRAME)
 
@@ -274,7 +274,7 @@ def simular(args):
                                        forces=[float(x) for x in tau])
         pbuf.stepSimulation()
 
-        # --- medir ------------------------------------------------------
+        # --- measure ----------------------------------------------------
         fzq = sol["fz"]
         copqw = np.zeros(2)
         if fzq > 1e-6:
@@ -284,7 +284,7 @@ def simular(args):
                                              set(foot_links.values()))
         com, pL, pR = None, None, None
         cq, cqnu, cbpos, cbquat = q, nu, bpos, bquat
-        com = ppin.com_position(model, data, q)      # (data quedo al dia)
+        com = ppin.com_position(model, data, q)      # (data is up to date)
         rec["z"][k], rec["x"][k], rec["y"][k] = cbpos[2], cbpos[0], cbpos[1]
         rec["fz"][k] = fz
         rec["fzq"][k] = fzq
@@ -309,7 +309,7 @@ def simular(args):
             st = [pbuf.getJointState(robot, i) for i in pb_ids]
             print(f"    dbg t={k * DT:5.2f} z={cbpos[2]:.4f} comz={com[2]:.4f} "
                   f"pen={pen * 1000:6.2f}mm tau={np.abs(tau).max():5.2f} "
-                  f"fz={fz:6.1f} fz_qp={fzq:6.1f} desvio={names[jw]:22s} "
+                  f"fz={fz:6.1f} fz_qp={fzq:6.1f} deviation={names[jw]:22s} "
                   f"q={st[jw][0]:+7.3f} v={st[jw][1]:+7.3f}")
 
         if not args.headless and k % DRAW_EVERY == 0:
@@ -322,31 +322,31 @@ def simular(args):
                                                  [0, 0, 0, 1])
             pbuf.resetBasePositionAndOrientation(mk["qcp"], [copqw[0], copqw[1], 0.006],
                                                  [0, 0, 0, 1])
-            est = "DE PIE" if cbpos[2] > 0.30 else "CAIDO"
+            est = "STANDING" if cbpos[2] > 0.30 else "FALLEN"
             mk["tid"] = pbuf.addUserDebugText(
                 f"{est}   t={k * DT:5.2f} s   z={cbpos[2]:.3f} m   "
                 f"tau_max={np.abs(tau).max():5.1f} Nm   "
-                f"pies={100 * fz / (mass * G):3.0f}% del peso   "
-                f"CoP={'dentro' if cop_in[k] else 'FUERA'}",
+                f"feet={100 * fz / (mass * G):3.0f}% of the weight   "
+                f"CoP={'inside' if cop_in[k] else 'OUTSIDE'}",
                 [-0.45, 0.0, 0.9], textColorRGB=[1, 1, 1], textSize=1.0,
                 lifeTime=0, replaceItemUniqueId=mk["tid"])
             pbuf.resetDebugVisualizerCamera(1.1, 45, -12, [cbpos[0], 0, 0.30])
         elif args.headless and k % 120 == 0:
             print(f"  t={k * DT:5.2f}s  z={cbpos[2]:.3f}  dCoM={np.linalg.norm(com[:2] - com0[:2]) * 1000:5.1f} mm"
-                  f"  tau={np.abs(tau).max():5.1f} Nm  pies={100 * fz / (mass * G):3.0f}%"
-                  f"  CoP={'dentro' if cop_in[k] else ('FUERA' if cop_ok[k] else '  -  ')}")
+                  f"  tau={np.abs(tau).max():5.1f} Nm  feet={100 * fz / (mass * G):3.0f}%"
+                  f"  CoP={'inside' if cop_in[k] else ('OUTSIDE' if cop_ok[k] else '  -  ')}")
 
         if not args.headless and not args.gui_test:
             espera = t0 + (k + 1) * DT - time.time()
             if espera > 0:
                 time.sleep(espera)
         if args.gui_test and k >= 240:
-            print("  (--gui-test: se cierra solo)")
+            print("  (--gui-test: closes by itself)")
             total = k + 1
             break
         if cbpos[2] < 0.30:
             fallo = k * DT
-            print(f"  *** CAIDA en t={fallo:.2f}s (z={cbpos[2]:.3f} m) ***")
+            print(f"  *** FALL at t={fallo:.2f}s (z={cbpos[2]:.3f} m) ***")
             total = k + 1
             break
 
@@ -358,72 +358,72 @@ def simular(args):
 
 
 # ---------------------------------------------------------------------------
-# 5) Reporte
+# 5) Report
 # ---------------------------------------------------------------------------
 def report(args, r):
     rec, total, mass = r["rec"], r["total"], r["mass"]
     if total == 0:
-        print("\n  (sin datos)")
+        print("\n  (no data)")
         return
-    print("\n--- Resultados ---")
-    print(f"  Duracion simulada: {total * DT:.2f} s"
-          + (f"   se cayo en t={r['fallo']:.2f} s" if r["fallo"] else "   sin caida"))
-    print(f"  Peso sobre los PIES: {100 * rec['fz'].mean() / (mass * G):5.1f}%  "
-          f"(debe ser ~100%)")
-    print(f"  El QP planifico Fz = {rec['fzq'].mean():5.1f} N  vs  medido "
-          f"{rec['fz'].mean():5.1f} N   (peso {mass * G:.1f} N)")
-    print(f"  Altura de la base: {rec['z'].min():.4f} .. {rec['z'].max():.4f} m  "
-          f"(inicial {ppr.START_HEIGHT:.4f})")
-    print(f"  Deriva de la base: x {rec['x'][-1] - rec['x'][0]:+.4f} m   "
+    print("\n--- Results ---")
+    print(f"  Simulated time: {total * DT:.2f} s"
+          + (f"   fell at t={r['fallo']:.2f} s" if r["fallo"] else "   no fall"))
+    print(f"  Weight on the FEET: {100 * rec['fz'].mean() / (mass * G):5.1f}%  "
+          f"(it must be ~100%)")
+    print(f"  The QP planned Fz = {rec['fzq'].mean():5.1f} N  vs  measured "
+          f"{rec['fz'].mean():5.1f} N   (weight {mass * G:.1f} N)")
+    print(f"  Base height: {rec['z'].min():.4f} .. {rec['z'].max():.4f} m  "
+          f"(initial {ppr.START_HEIGHT:.4f})")
+    print(f"  Base drift: x {rec['x'][-1] - rec['x'][0]:+.4f} m   "
           f"y {rec['y'][-1] - rec['y'][0]:+.4f} m")
-    print(f"  Deriva del CoM (xy): {1000 * rec['dcom'].max():.1f} mm max  /  "
-          f"{1000 * rec['dcom'].mean():.1f} mm medio")
-    print(f"  Par de los 24 joints: {rec['tau_abs'].max():6.2f} N*m max  /  "
-          f"{rec['tau_abs'].mean():.2f} medio  (limite del URDF {r['tl'].max():.0f})")
-    print(f"  Margen de friccion usado |Ft|/(mu*Fz): {rec['mu_uso'].max():.3f} max"
-          f"  (>1 = el QP se paso del cono)")
-    print(f"  Residuo de las 6 ecuaciones de la base flotante: "
-          f"{rec['res'].max():.2e}  (deberia ser ~0)")
+    print(f"  CoM drift (xy): {1000 * rec['dcom'].max():.1f} mm max  /  "
+          f"{1000 * rec['dcom'].mean():.1f} mm mean")
+    print(f"  Torque of the 24 joints: {rec['tau_abs'].max():6.2f} N*m max  /  "
+          f"{rec['tau_abs'].mean():.2f} mean  (URDF limit {r['tl'].max():.0f})")
+    print(f"  Friction margin used |Ft|/(mu*Fz): {rec['mu_uso'].max():.3f} max"
+          f"  (>1 = the QP left the cone)")
+    print(f"  Residual of the 6 equations of the floating base: "
+          f"{rec['res'].max():.2e}  (it should be ~0)")
     ok = r["cop_ok"]
     if ok.any():
-        print(f"  CoP medible en {100 * ok.mean():.0f}% de los instantes")
-        print(f"  CoP dentro de la huella: {100 * r['cop_in'][ok].mean():.0f}%  "
+        print(f"  CoP measurable in {100 * ok.mean():.0f}% of the instants")
+        print(f"  CoP inside the footprint: {100 * r['cop_in'][ok].mean():.0f}%  "
               f"")
         sel = ok & (rec["fzq"] > 1.0)
         if sel.any():
             e = np.linalg.norm(np.stack([rec["copx"][sel] - rec["qcopx"][sel],
                                          rec["copy"][sel] - rec["qcppy"][sel]],
                                         axis=1), axis=1) * 1000
-            print(f"  |CoP medido - CoP del QP|: {e.max():6.1f} mm max / "
-                  f"{np.median(e):.1f} mm mediana")
+            print(f"  |measured CoP - QP CoP|: {e.max():6.1f} mm max / "
+                  f"{np.median(e):.1f} mm median")
     else:
-        print("  CoP: nunca hubo contacto medible (los pies no cargan peso)")
+        print("  CoP: there was never a measurable contact (the feet carry no weight)")
     if args.push != 0.0:
-        print(f"  Empujon real: {args.push:.2f} m/s en t={args.push_t:.2f} s")
+        print(f"  Real push: {args.push:.2f} m/s at t={args.push_t:.2f} s")
 
 
 # ---------------------------------------------------------------------------
 def main() -> None:
     ap = argparse.ArgumentParser(
-        description="PI Plus de pie, controlado por torque")
+        description="PI Plus standing, controlled by torque")
     ap.add_argument("--headless", action="store_true")
     ap.add_argument("--secs", type=float, default=6.0)
     ap.add_argument("--check", action="store_true",
-                    help="verifica modelo y actuador y sale")
+                    help="check the model and the actuator, then exit")
     ap.add_argument("--inertia-file", action="store_true", default=True)
     ap.add_argument("--no-inertia-file", dest="inertia_file", action="store_false",
-                    help="no usar URDF_USE_INERTIA_FROM_FILE (para ver la diferencia)")
+                    help="do not use URDF_USE_INERTIA_FROM_FILE (to see the difference)")
     ap.add_argument("--gravity", type=float, default=9.81)
     ap.add_argument("--gap", type=float, default=0.002,
-                    help="holgura de la suela sobre el piso al empezar [m]")
+                    help="gap between the sole and the ground at the start [m]")
     ap.add_argument("--friction", type=float, default=1.0,
-                    help="coeficiente de friccion lateral de los pies en PyBullet")
+                    help="lateral friction coefficient of the feet in PyBullet")
     ap.add_argument("--mu", type=float, default=0.7,
-                    help="mu del cono de friccion del QP")
+                    help="mu of the friction cone of the QP")
     ap.add_argument("--tau-max", type=float, default=0.0,
-                    help="tope ADICIONAL a |tau| del QP [N*m]; 0 = usar los "
-                         "<limit effort> del URDF (piernas 20, brazos 10, cabeza 3)")
-    # pesos del QP
+                    help="EXTRA limit on |tau| of the QP [N*m]; 0 = use the "
+                         "<limit effort> of the URDF (legs 20, arms 10, head 3)")
+    # QP weights
     ap.add_argument("--w-com", type=float, default=1e4)
     ap.add_argument("--w-orn", type=float, default=1e3)
     ap.add_argument("--w-post", type=float, default=1e-2)
@@ -435,8 +435,8 @@ def main() -> None:
     ap.add_argument("--kd-orn", type=float, default=20.0)
     ap.add_argument("--kp-foot", type=float, default=100.0)
     ap.add_argument("--kd-foot", type=float, default=20.0)
-    # perturbacion
-    ap.add_argument("--push", type=float, default=0.0, help="empujon real [m/s]")
+    # disturbance
+    ap.add_argument("--push", type=float, default=0.0, help="real push [m/s]")
     ap.add_argument("--push-t", type=float, default=2.0)
     ap.add_argument("--push-dur", type=float, default=0.05)
     ap.add_argument("--dbg", action="store_true")

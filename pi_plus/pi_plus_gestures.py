@@ -1,11 +1,11 @@
-"""Gestos de brazos y cabeza del PI Plus.
+"""Arm and head gestures of the PI Plus.
 
-Una línea de tiempo devuelve la postura objetivo en cada instante, que se usa como
-tarea de postura del control de cuerpo completo.
+A timeline returns the target posture at each instant, used as the posture task of the
+whole-body control.
 
-Signos (medidos con cinemática directa):
-    r_shoulder_pitch = -2.0  levanta el brazo (mano a ~0.55 m)
-    r_shoulder_roll  = -1.0  abre el brazo hacia afuera
+Signs (measured with forward kinematics):
+    r_shoulder_pitch = -2.0  raises the arm (hand at ~0.55 m)
+    r_shoulder_roll  = -1.0  opens the arm outwards
 """
 
 from __future__ import annotations
@@ -24,7 +24,7 @@ def arm_head_mask(names) -> np.ndarray:
 
 
 class Gestures:
-    """Reproductor de una secuencia de gestos que se repite en bucle."""
+    """Player of a gesture sequence that repeats in a loop."""
 
     def __init__(self, names):
         self.names = names
@@ -32,15 +32,15 @@ class Gestures:
         self.mask = arm_head_mask(names)
         self.rest = np.array([ppr.DEFAULT_ANGLES.get(n, 0.0) for n in names])
         self.segments = [
-            ("quieto",   1.0, self._idle),
-            ("saludar",  3.2, self._wave),
-            ("mirar",    2.6, self._look),
-            ("celebrar", 2.6, self._celebrate),
-            ("quieto",   1.0, self._idle),
+            ("idle",     1.0, self._idle),
+            ("wave",     3.2, self._wave),
+            ("look",     2.6, self._look),
+            ("celebrate", 2.6, self._celebrate),
+            ("idle",     1.0, self._idle),
         ]
         self.total = sum(d for _, d, _ in self.segments)
 
-    # --- gestos individuales (modifican q en el lugar; u en [0,1]) ---
+    # --- individual gestures (they modify q in place; u in [0,1]) ---
     def _idle(self, u, q):
         pass
 
@@ -66,9 +66,9 @@ class Gestures:
             q[i[f"{side}_elbow_joint"]] = 0.5 + 0.30 * s
         q[i["head_pitch_joint"]] = 0.55
 
-    # --- interfaz ---
+    # --- interface ---
     def segment_bounds(self):
-        """Lista de (nombre, t_inicio, duracion)."""
+        """List of (name, start time, duration)."""
         out, acc = [], 0.0
         for name, dur, _ in self.segments:
             out.append((name, acc, dur))
@@ -85,7 +85,7 @@ class Gestures:
         return self.segments[-1][0]
 
     def pose(self, t: float):
-        """Devuelve (q_target, mask, peso) para la tarea de postura."""
+        """Return (q_target, mask, weight) for the posture task."""
         tt = t % self.total
         acc = 0.0
         for _, dur, fn in self.segments:

@@ -1,12 +1,12 @@
 """
-Control cinemático jerárquico (stack of tasks) resuelto con HQP (ProxQP).
+Hierarchical kinematic control (stack of tasks) solved with HQP (ProxQP).
 
-Adaptado de las clases Task y Controlador del notebook 06b-5 (Laikago), y de la
-clase 06 (Control de robots redundantes, sección 4.3 y 5.3). Cambios para el humanoide:
-- Los pies son planos: la tarea de soporte fija posición Y orientación (6D por pie).
-- La tarea del CoM puede controlar x, y, z (para agacharse) o solo x, y.
+Adapted from the Task and Controlador classes of notebook 06b-5 (Laikago) and from class
+06 (redundant robots, sections 4.3 and 5.3). Changes for the humanoid:
+- The feet are flat: the support task fixes position AND orientation (6D per foot).
+- The CoM task can control x, y, z (to squat) or only x, y.
 
-Para todas las tareas: e = x - x_d,  de* = xdot_d - K e,  y se busca J dq ≈ de*.
+For all tasks: e = x - x_d,  de* = xdot_d - K e,  and dq is found so that J dq ≈ de*.
 """
 
 import numpy as np
@@ -18,31 +18,31 @@ from .config import SOLE_FRAMES
 
 class Task:
     """
-    tipos:
-      "soporte"     pies de apoyo fijos, 6D por pie        J: (6r x nv)
-      "com"         CoM en los ejes indicados (ej. "xyz")  J: (len(ejes) x nv)
-      "orientacion" orientación de un marco                J: (3 x nv)
-      "pie"         pose 6D de un pie en el aire           J: (6 x nv)
-      "posicion"    posición 3D de un marco (ej. pie libre) J: (3 x nv)
-      "postura"     ángulos articulares                    J: (na x nv)
-                    (o solo las `articulaciones` indicadas: J (k x nv), ej. bloquear
-                    brazos y cintura mientras se lleva una caja)
-      "posiciones"  posición 3D de varios marcos en el mismo nivel (ej. las dos
-                    palmas, para que ninguna mano tenga prioridad)  J: (3k x nv)
-      "orientaciones" orientación de varios marcos en el mismo nivel J: (3k x nv)
-      "momento"     momento angular centroidal L = A_L dq -> 0, ponderado con peso w y
-                    apilado en el mismo nivel con la postura de las articulaciones
-                    `articulaciones` (brazos y cintura):
-                        [w A_L; S_brazos] dq = [0; -K (q_brazos - q_ref)]
-                    Solo L = 0 no basta: el momento angular no es integrable y los brazos
-                    se irían a sus límites; la postura los hace volver.
+    types:
+      "soporte"     fixed stance feet, 6D per foot         J: (6r x nv)
+      "com"         CoM along the given axes (e.g. "xyz")  J: (len(ejes) x nv)
+      "orientacion" orientation of a frame                 J: (3 x nv)
+      "pie"         6D pose of a foot in the air           J: (6 x nv)
+      "posicion"    3D position of a frame (e.g. swing foot) J: (3 x nv)
+      "postura"     joint angles                           J: (na x nv)
+                    (or only the given `articulaciones`: J (k x nv), e.g. to lock arms
+                    and waist while carrying a box)
+      "posiciones"  3D position of several frames at the same level (e.g. both palms, so
+                    that no hand has priority)             J: (3k x nv)
+      "orientaciones" orientation of several frames at the same level J: (3k x nv)
+      "momento"     centroidal angular momentum L = A_L dq -> 0, weighted with w and
+                    stacked at the same level with the posture of the joints
+                    `articulaciones` (arms and waist):
+                        [w A_L; S_arms] dq = [0; -K (q_arms - q_ref)]
+                    L = 0 alone is not enough: angular momentum is not integrable and
+                    the arms would drift to their limits; the posture brings them back.
                                                            J: (3 + k x nv)
     """
 
     def __init__(
         self, nombre, tipo, gain, frame=None, ejes="xyz", frames=None, peso=1.0, articulaciones=None
     ):
-        self.peso = peso  # tarea "momento"
+        self.peso = peso  # "momento" task
         self.articulaciones = (
             np.asarray(articulaciones, int) if articulaciones is not None else np.zeros(0, int)
         )
@@ -50,17 +50,17 @@ class Task:
         self.tipo = tipo
         self.gain = gain
         self.frame = frame
-        self.frames = list(frames) if frames is not None else None  # tareas múltiples
+        self.frames = list(frames) if frames is not None else None  # multiple tasks
         self.ejes = [{"x": 0, "y": 1, "z": 2}[e] for e in ejes]
         self.pies = []
         self.target = None
         self.target_dot = None
 
-    # -------------------------------------------------------- referencias
+    # -------------------------------------------------------- references
     def set_reference(self, target, target_dot=None):
         """
-        target: vector (com, postura), matriz R (orientacion) o (pos, R) (pie).
-        target_dot: velocidad deseada de la tarea (por defecto cero).
+        target: vector (com, postura), matrix R (orientacion) or (pos, R) (pie).
+        target_dot: desired task velocity (zero by default).
         """
         if self.tipo == "pie":
             self.target = (np.asarray(target[0], float).copy(), np.asarray(target[1], float).copy())
@@ -77,7 +77,7 @@ class Task:
         return self
 
     def set_support(self, pies, poses_pies):
-        """Pies de apoyo y su pose fija deseada: poses_pies = {"L": (pos, R), ...}."""
+        """Stance feet and their fixed desired pose: poses_pies = {"L": (pos, R), ...}."""
         self.pies = list(pies)
         self.target = {
             pie: (np.asarray(poses_pies[pie][0]).copy(), np.asarray(poses_pies[pie][1]).copy())
@@ -86,7 +86,7 @@ class Task:
         self.target_dot = np.zeros(6 * len(self.pies))
         return self
 
-    # -------------------------------------------------------- error y jacobiano
+    # -------------------------------------------------------- error and Jacobian
     @staticmethod
     def _error_pose(pos, R, pos_d, R_d):
         return np.r_[pos - pos_d, pin.log3(R @ R_d.T)]
@@ -117,9 +117,9 @@ class Task:
             return np.concatenate(
                 [pin.log3(kin.pose(f)[1] @ Rd.T) for f, Rd in zip(self.frames, self.target)]
             )
-        if self.tipo == "momento":  # filas del momento: sin error de posición
+        if self.tipo == "momento":  # momentum rows: no position error
             return np.r_[np.zeros(3), kin.qa[self.articulaciones] - self.target]
-        raise ValueError("Tipo de tarea desconocido: " + self.tipo)
+        raise ValueError("Unknown task type: " + self.tipo)
 
     def jacobian(self, kin):
         if self.tipo == "momento":
@@ -148,7 +148,7 @@ class Task:
             return np.vstack([kin.jacobian(f)[:3, :] for f in self.frames])
         if self.tipo == "orientaciones":
             return np.vstack([kin.jacobian(f)[3:6, :] for f in self.frames])
-        raise ValueError("Tipo de tarea desconocido: " + self.tipo)
+        raise ValueError("Unknown task type: " + self.tipo)
 
     def desired_velocity(self, kin):
         if self.tipo == "momento":
@@ -158,10 +158,10 @@ class Task:
 
 class Controlador:
     """
-    Pila de tareas ordenada por prioridad (la primera es la más importante).
-    En el nivel i se resuelve, con z = [w_i; dq]:
+    Stack of tasks sorted by priority (the first is the most important).
+    Level i solves, with z = [w_i; dq]:
         min 1/2 ||w_i||^2 + eps/2 ||dq||^2
-        s.a. J_i dq + w_i = de_i*,   J_j dq = de_j* - w_j*  (j < i),   cotas de dq
+        s.t. J_i dq + w_i = de_i*,   J_j dq = de_j* - w_j*  (j < i),   bounds on dq
     """
 
     def __init__(self, nv, dt=0.01, reg_dq=1e-8, tol=1e-9, big=1e6):
@@ -174,16 +174,16 @@ class Controlador:
 
     def add_task(self, task, index=None):
         if any(t.nombre == task.nombre for t in self.tasks):
-            raise ValueError("Ya existe la tarea: " + task.nombre)
+            raise ValueError("Task already exists: " + task.nombre)
         self.tasks.insert(len(self.tasks) if index is None else index, task)
 
     def remove_task(self, nombre):
         self.tasks = [t for t in self.tasks if t.nombre != nombre]
 
     def add_limits(self, q_min, q_max, dq_max=None, margen=0.02):
-        """Cotas articulares (con un pequeño margen de seguridad) y de rapidez."""
+        """Joint bounds (with a small safety margin) and speed bounds."""
         if not np.isfinite(self.dt) or self.dt <= 0 or margen < 0:
-            raise ValueError("dt debe ser positivo y margen no negativo")
+            raise ValueError("dt must be positive and the margin non-negative")
         self.q_min = np.asarray(q_min, float) + margen
         self.q_max = np.asarray(q_max, float) - margen
         self.dq_max = None if dq_max is None else np.asarray(dq_max, float)
@@ -193,13 +193,13 @@ class Controlador:
             or not np.all(np.isfinite(self.q_max))
             or np.any(self.q_min >= self.q_max)
         ):
-            raise ValueError("Límites articulares inválidos")
+            raise ValueError("Invalid joint limits")
         if self.dq_max is not None and (
             self.dq_max.shape != self.q_min.shape
             or not np.all(np.isfinite(self.dq_max))
             or np.any(self.dq_max <= 0)
         ):
-            raise ValueError("dq_max debe ser finito, positivo y tener un valor por articulación")
+            raise ValueError("dq_max must be finite, positive and have one value per joint")
 
     def task_names(self):
         return [t.nombre for t in self.tasks]
@@ -208,37 +208,37 @@ class Controlador:
         if not self.tasks:
             return np.zeros(self.nv)
         if self.q_min is None:
-            raise RuntimeError("Primero configura los límites con add_limits()")
+            raise RuntimeError("Set the limits first with add_limits()")
 
         qa = np.asarray(kin.qa, float)
         if qa.shape != self.q_min.shape or not np.all(np.isfinite(qa)):
-            raise ValueError("Estado articular inválido")
+            raise ValueError("Invalid joint state")
         na = len(qa)
-        nb = self.nv - na  # 6 de la base flotante
+        nb = self.nv - na  # 6 of the floating base
         dq_lo = (self.q_min - qa) / self.dt
         dq_hi = (self.q_max - qa) / self.dt
         if self.dq_max is not None:
-            # Si la articulación ya está fuera del límite, vuelve hacia dentro sin exceder su
-            # velocidad máxima; puede tardar varios pasos.
+            # If the joint is already outside the limit, it returns inwards without exceeding its
+            # maximum speed; it can take several steps.
             dq_lo = np.clip(dq_lo, -self.dq_max, self.dq_max)
             dq_hi = np.clip(dq_hi, -self.dq_max, self.dq_max)
         if qa_referencia is not None:
-            # Se protegen el ángulo medido y la referencia que recibirá el servo.
+            # Both the measured angle and the reference sent to the servo are protected.
             qr = np.asarray(qa_referencia, float)
             if qr.shape != qa.shape or not np.all(np.isfinite(qr)):
-                raise ValueError('Referencia integrada inválida')
+                raise ValueError('Invalid integrated reference')
             dq_lo = np.maximum(dq_lo, (self.q_min - qr) / self.dt)
             dq_hi = np.minimum(dq_hi, (self.q_max - qr) / self.dt)
             if np.any(dq_lo > dq_hi + 1e-12):
-                raise RuntimeError('Estado y referencia no admiten una recuperación común')
+                raise RuntimeError('State and reference do not allow a common recovery')
         self.recuperando_limites = bool(np.any(qa < self.q_min) or np.any(qa > self.q_max))
         l_dq = np.r_[np.full(nb, -self.big), dq_lo]
         u_dq = np.r_[np.full(nb, self.big), dq_hi]
         if np.any(l_dq[self.indices_fijos] > 1e-8) or np.any(u_dq[self.indices_fijos] < -1e-8):
-            raise ValueError('Una velocidad fija no puede recuperar los límites articulares')
+            raise ValueError('A fixed velocity cannot recover the joint limits')
 
-        # dq = dq_anterior + Z y, con Z una base del espacio nulo de las tareas anteriores (SVD;
-        # Escande et al., 2014). Con y = 0 se conserva lo ya resuelto.
+        # dq = dq_previous + Z y, with Z a basis of the null space of the previous tasks (SVD;
+        # Escande et al., 2014). With y = 0, what is already solved is kept.
         libres_iniciales = np.ones(self.nv, dtype=bool)
         libres_iniciales[self.indices_fijos] = False
         Z = np.eye(self.nv)[:, libres_iniciales]
@@ -255,7 +255,7 @@ class Controlador:
                 or not np.all(np.isfinite(J))
                 or not np.all(np.isfinite(de))
             ):
-                raise ValueError('Tarea/Jacobiano inválido: ' + task.nombre)
+                raise ValueError('Invalid task/Jacobian: ' + task.nombre)
             JZ = J @ Z
             libres = Z.shape[1]
             iteraciones = 0
@@ -265,7 +265,7 @@ class Controlador:
                 H = JZ.T @ JZ + self.reg_dq * np.eye(libres)
                 g = JZ.T @ (J @ dq - de) + self.reg_dq * (Z.T @ dq)
                 moviles = np.linalg.norm(Z, axis=1) > 1e-12
-                # Tolerancia de 1e-9 rad/s; se descartan las filas de Z nulas.
+                # Tolerance of 1e-9 rad/s; the zero rows of Z are dropped.
                 inferior = (np.minimum(l_dq - dq, -1e-9) if level > 1 else l_dq - dq)[moviles]
                 superior = (np.maximum(u_dq - dq, 1e-9) if level > 1 else u_dq - dq)[moviles]
                 for tol in (self.tol, 1e-7):
@@ -273,7 +273,7 @@ class Controlador:
                     qp.settings.eps_abs = tol
                     qp.settings.eps_rel = 0.0
                     qp.settings.max_iter = 10000
-                    # ProxQP puede declarar infactible un problema que no lo es; se revisa la solución.
+                    # ProxQP can report a feasible problem as infeasible; the solution is checked.
                     qp.settings.eps_primal_inf = 1e-14
                     qp.init(H, g, None, None, Z[moviles], inferior, superior)
                     qp.solve()
@@ -285,7 +285,7 @@ class Controlador:
                     if 'SOLVED' in status and np.all(np.isfinite(candidato)) and viol <= 5e-7:
                         break
                 else:
-                    # Si ProxQP falla se usa otro solver para el mismo QP y se comprueban las condiciones KKT.
+                    # If ProxQP fails, another solver is used for the same QP and the KKT conditions are checked.
                     from scipy.optimize import minimize, LinearConstraint, nnls
 
                     C = Z[moviles]
@@ -329,9 +329,9 @@ class Controlador:
                 or not np.all(np.isfinite(candidato))
             ):
                 if level == 1:
-                    raise RuntimeError(f"HQP nivel {level} ({task.nombre}): {status}")
-                # Falla numérica en un nivel inferior: se conserva la solución de los
-                # niveles superiores (que son los más importantes) y se termina.
+                    raise RuntimeError(f"HQP level {level} ({task.nombre}): {status}")
+                # Numerical failure at a lower level: the solution of the higher levels
+                # (the most important ones) is kept and the loop ends.
                 self.fallos = getattr(self, "fallos", 0) + 1
                 if not hasattr(self, 'primer_fallo'):
                     self.primer_fallo = dict(
@@ -376,7 +376,7 @@ class Controlador:
                 "grados_libres_restantes": Z.shape[1],
             }
 
-        # Tareas que no se llegaron a resolver (por una falla numérica previa)
+        # Tasks that were not solved (because of an earlier numerical failure)
         for task in self.tasks:
             if task.nombre not in self.report:
                 J, de = task.jacobian(kin), task.desired_velocity(kin)
@@ -397,7 +397,7 @@ class Controlador:
 
 
 def interpolate_vec(x0, x1, s, duration):
-    """Interpolación quíntica (velocidad y aceleración nulas en los extremos)."""
+    """Quintic interpolation (zero velocity and acceleration at both ends)."""
     s = float(np.clip(s, 0.0, 1.0))
     h = 10 * s**3 - 15 * s**4 + 6 * s**5
     dh = 30 * s**2 - 60 * s**3 + 30 * s**4

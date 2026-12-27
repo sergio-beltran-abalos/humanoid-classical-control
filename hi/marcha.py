@@ -1,11 +1,11 @@
 """
-Generación de marcha con el péndulo invertido lineal (LIP) y el ZMP
-(temas 6.4.5 y 6.6 del sílabo).
+Walking pattern with the linear inverted pendulum (LIP) and the ZMP
+(syllabus topics 6.4.5 and 6.6).
 
-* Plan de pasos y referencia de ZMP
-* Modelo LIP discreto con jerk como entrada (Kajita 2003, Wieber 2006)
-* Control LQR con preview (Kajita) y MPC con restricciones de ZMP (ProxQP)
-* Trayectorias de los pies (pie en vuelo)
+* Step plan and ZMP reference
+* Discrete LIP model with jerk as input (Kajita 2003, Wieber 2006)
+* LQR preview control (Kajita) and MPC with ZMP constraints (ProxQP)
+* Foot trajectories (swing foot)
 """
 import numpy as np
 import scipy.linalg
@@ -15,26 +15,26 @@ G = 9.81
 
 
 # ----------------------------------------------------------------------------
-# Plan de pasos
+# Step plan
 # ----------------------------------------------------------------------------
 class PlanPasos:
     def __init__(self, p_left0, p_right0, n_pasos=6, largo=0.06, T_ss=0.4, T_ds=0.1,
                  T_ini=1.0, T_fin=1.0, pie_inicial="r", largos=None, alturas=None, z0=0.0, laterales=None):
         """
-        Plan de pasos en línea recta (eje x).
-        - p_left0, p_right0: posiciones iniciales (x, y) de las plantas
-        - n_pasos: número de pasos (alternando pies)
-        - largo: distancia en x entre huellas consecutivas. Cada pie en vuelo aterriza a "largo"
-          delante del pie de apoyo, salvo el último paso, que lo alinea con el de apoyo
-          (se empieza y se termina con los pies juntos)
-        - T_ss: tiempo de apoyo simple, T_ds: tiempo de doble apoyo
-        - T_ini, T_fin: doble apoyo inicial y final
-        - largos, alturas (opcional, para escaleras): avance de cada paso respecto al pie de apoyo
-          y altura (z) a la que aterriza cada pie; z0 = altura inicial de las plantas
-        - laterales (opcional): corrimiento en y de cada pie en vuelo respecto de su posición inicial
-          (para acercarse de costado a un objetivo)
-        Se generan "fases": cada fase es un dict con tipo ('ds' o 'ss'), tiempos, pie de apoyo,
-        pie en vuelo y las posiciones de los pies.
+        Step plan along a straight line (x axis).
+        - p_left0, p_right0: initial (x, y) positions of the soles
+        - n_pasos: number of steps (alternating feet)
+        - largo: x distance between consecutive footprints. Each swing foot lands "largo" ahead of the
+          stance foot, except in the last step, which aligns it with the stance foot (the walk starts
+          and ends with the feet together)
+        - T_ss: single support time, T_ds: double support time
+        - T_ini, T_fin: initial and final double support
+        - largos, alturas (optional, for stairs): advance of each step from the stance foot and height
+          (z) at which each foot lands; z0 = initial height of the soles
+        - laterales (optional): y shift of each swing foot from its initial position (to approach a
+          target sideways)
+        It creates "phases": each one is a dict with type ('ds' or 'ss'), times, stance foot, swing
+        foot and foot positions.
         """
         self.T_ss, self.T_ds = T_ss, T_ds
         if largos is None:
@@ -77,9 +77,9 @@ class PlanPasos:
 
     def zmp_ref(self, t):
         """
-        ZMP de referencia: en apoyo simple, centro del pie de apoyo; en doble apoyo, interpolación
-        lineal entre el pie de apoyo anterior y el siguiente (en el doble apoyo inicial y final,
-        transición suave desde/hacia el punto medio entre los pies).
+        Reference ZMP: in single support, the center of the stance foot; in double support, linear
+        interpolation between the previous and the next stance foot (in the initial and final double
+        support, a smooth transition from/to the midpoint between the feet).
         """
         f = self.fase(t)
         if f["tipo"] == "ss":
@@ -89,22 +89,22 @@ class PlanPasos:
         next_ss = self.fases[idx + 1] if idx + 1 < len(self.fases) else None
         centro = 0.5*(f["pies"]["l"] + f["pies"]["r"])
         a = (t - f["t0"])/(f["t1"] - f["t0"])
-        if prev_ss is None:                         # doble apoyo inicial
+        if prev_ss is None:                         # initial double support
             p0, p1 = centro, f["pies"][next_ss["apoyo"]]
-            a = min(1.0, max(0.0, (a - 0.3)/0.6))   # espera y luego se desplaza
-        elif next_ss is None:                       # doble apoyo final
+            a = min(1.0, max(0.0, (a - 0.3)/0.6))   # wait and then shift
+        elif next_ss is None:                       # final double support
             p0, p1 = f["pies"][prev_ss["apoyo"]], centro
             a = min(1.0, a/0.5)
         else:
             p0, p1 = f["pies"][prev_ss["apoyo"]], f["pies"][next_ss["apoyo"]]
-        s = 0.5 - 0.5*np.cos(np.pi*a)               # transición suave
+        s = 0.5 - 0.5*np.cos(np.pi*a)               # smooth transition
         return (1 - s)*p0 + s*p1
 
     def zmp_limites(self, t, medio_largo, medio_ancho):
         """
-        Caja (en x e y) que contiene al polígono de soporte (rectángulos de las plantas reducidos).
-        En doble apoyo se usa la caja que encierra ambos pies (aproximación conservadora en y solo
-        si los pies están alineados en x).
+        Box (in x and y) that contains the support polygon (rectangles of the reduced soles).
+        In double support the box around both feet is used (conservative in y only if the feet are
+        aligned in x).
         """
         f = self.fase(t)
         if f["tipo"] == "ss":
@@ -117,11 +117,11 @@ class PlanPasos:
 
     def pies(self, t, altura=0.03):
         """
-        Posiciones de ambos pies, sus velocidades y el contacto en el instante t.
-        El pie en vuelo sigue un perfil de mínimo jerk en (x, y) y una campana en z:
-            z(s) = altura * 64 s^3 (1 - s)^3   (máximo en s = 0.5, velocidad y aceleración nulas en los extremos)
-        Si sube un escalón: primero sube (mínimo jerk en el primer 40 % del paso) y avanza después
-        (último 80 %), para que la punta del pie no choque con el borde del escalón.
+        Positions of both feet, their velocities and the contact at time t.
+        The swing foot follows a minimum-jerk profile in (x, y) and a bell in z:
+            z(s) = altura * 64 s^3 (1 - s)^3   (maximum at s = 0.5, zero velocity and acceleration at both ends)
+        On a stair step it goes up first (minimum jerk in the first 40 % of the step) and then forward
+        (last 80 %), so that the toe does not hit the edge.
         """
         f = self.fase(t)
         pos = {k: np.r_[v, f["z"][k]] for k, v in f["pies"].items()}
@@ -137,7 +137,7 @@ class PlanPasos:
             z = altura*64*s**3*(1 - s)**3
             dz = altura*64*(3*s**2*(1 - s)**3 - 3*s**3*(1 - s)**2)/T
             h = f["z_destino"] - f["z_inicio"]
-            if abs(h) > 1e-6:                           # escalón: subir y luego avanzar
+            if abs(h) > 1e-6:                           # stair step: go up and then forward
                 sz, dsz = minimo_jerk_01(s/0.4, 1/(0.4*T))
                 z, dz = z + h*sz, dz + h*dsz
                 sm, dsm = minimo_jerk_01((s - 0.2)/0.8, 1/(0.8*T))
@@ -148,18 +148,18 @@ class PlanPasos:
 
 
 def minimo_jerk_01(s, ds_dt):
-    """ Perfil de mínimo jerk de 0 a 1 (s se satura en [0, 1]) y su derivada temporal """
+    """ Minimum-jerk profile from 0 to 1 (s is clipped to [0, 1]) and its time derivative """
     if s <= 0 or s >= 1:
         return float(s >= 1), 0.0
     return 10*s**3 - 15*s**4 + 6*s**5, (30*s**2 - 60*s**3 + 30*s**4)*ds_dt
 
 
 # ----------------------------------------------------------------------------
-# Modelo LIP discreto (entrada: jerk)
+# Discrete LIP model (input: jerk)
 # ----------------------------------------------------------------------------
 def lip_discreto(dt, zc):
     """
-    Estado x = [c, dc, ddc] (una dimensión), entrada u = dddc (jerk), salida ZMP p = c - zc/g ddc
+    State x = [c, dc, ddc] (one dimension), input u = dddc (jerk), output ZMP p = c - zc/g ddc
         x_{k+1} = A x_k + B u_k ,   p_k = C x_k
     """
     A = np.array([[1, dt, dt**2/2],
@@ -171,17 +171,17 @@ def lip_discreto(dt, zc):
 
 
 # ----------------------------------------------------------------------------
-# Control LQR con preview (Kajita et al., 2003)
+# LQR preview control (Kajita et al., 2003)
 # ----------------------------------------------------------------------------
 class PreviewControl:
     def __init__(self, dt, zc, N, Qe=1.0, R=1e-6):
         """
-        Sistema aumentado con el error integrado de ZMP:
+        System augmented with the integrated ZMP error:
             X_k = [e_k ; Δx_k],  e_k = p_k - p_ref,k
-        Costo:  J = sum Qe e_k^2 + R Δu_k^2
-        Ley de control:
+        Cost:  J = sum Qe e_k^2 + R Δu_k^2
+        Control law:
             u_k = -Gi sum e - Gx x_k - sum_{j=1}^{N} Gd_j p_ref,k+j
-        Las ganancias se obtienen de la ecuación de Riccati discreta (LQR).
+        The gains come from the discrete Riccati equation (LQR).
         """
         A, B, C = lip_discreto(dt, zc)
         self.A, self.B, self.C, self.N = A, B, C, N
@@ -194,7 +194,7 @@ class PreviewControl:
         K = np.linalg.solve(R + Bt.T @ P @ Bt, Bt.T @ P @ At)
         self.Gi = K[0, 0]
         self.Gx = K[0, 1:]
-        # Ganancias del preview
+        # Preview gains
         Ac = At - Bt @ K
         Xp = -Ac.T @ P @ It
         Gd = np.zeros(N)
@@ -206,9 +206,9 @@ class PreviewControl:
 
     def simular(self, zmp_ref, x0=None, perturbacion=None):
         """
-        Simula el LIP en una dimensión con el control preview.
-        zmp_ref: arreglo (n + N) con la referencia de ZMP (incluye el futuro)
-        perturbacion: dict {k: dv} cambio instantáneo de velocidad del CdM en la muestra k
+        Simulate the LIP in one dimension with preview control.
+        zmp_ref: array (n + N) with the ZMP reference (it includes the future)
+        perturbacion: dict {k: dv} sudden change of the CoM velocity at sample k
         """
         n = len(zmp_ref) - self.N
         x = np.zeros(3) if x0 is None else np.array(x0, dtype=float)
@@ -226,16 +226,16 @@ class PreviewControl:
 
 
 # ----------------------------------------------------------------------------
-# MPC con restricciones de ZMP (Wieber, 2006)
+# MPC with ZMP constraints (Wieber, 2006)
 # ----------------------------------------------------------------------------
 class MPCZmp:
     def __init__(self, dt, zc, N, Q_jerk=1e-6, R_zmp=1.0, R_vel=0.0):
         """
-        Predicción sobre el horizonte N (una dimensión):
+        Prediction over the horizon N (one dimension):
             P = Pps x_k + Ppu U,   U = [u_k, ..., u_{k+N-1}]  (jerk)
-        QP en cada instante:
+        QP at each instant:
             min_U  Q/2 ||U||^2 + R/2 ||P - P_ref||^2
-            s.a.   P_min <= Pps x_k + Ppu U <= P_max
+            s.t.   P_min <= Pps x_k + Ppu U <= P_max
         """
         A, B, C = lip_discreto(dt, zc)
         self.A, self.B, self.C, self.N = A, B, C, N
@@ -259,7 +259,7 @@ class MPCZmp:
 
     def resolver(self, x, p_ref, p_min=None, p_max=None, v_ref=None):
         """
-        Resuelve el QP del MPC y retorna el primer jerk u_k y la predicción de ZMP
+        Solve the MPC QP and return the first jerk u_k and the ZMP prediction
         """
         N = self.N
         g = self.R_zmp*self.Ppu.T @ (self.Pps @ x - p_ref)
@@ -284,7 +284,7 @@ class MPCZmp:
 
     def simular(self, zmp_ref, zmp_min=None, zmp_max=None, x0=None, perturbacion=None):
         """
-        Simula el LIP en una dimensión con el MPC (los arreglos incluyen N muestras futuras)
+        Simulate the LIP in one dimension with the MPC (the arrays include N future samples)
         """
         n = len(zmp_ref) - self.N
         x = np.zeros(3) if x0 is None else np.array(x0, dtype=float)

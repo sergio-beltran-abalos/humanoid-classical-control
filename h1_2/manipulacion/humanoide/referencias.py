@@ -1,10 +1,10 @@
-"""Interpolación de referencias articulares entre dos pasos del controlador."""
+"""Interpolation of joint references between two controller steps."""
 
 import numpy as np
 
 
 class TramoQuintico:
-    """Trayectoria quíntica desde la posición, velocidad y aceleración actuales hasta el reposo."""
+    """Quintic trajectory from the current position, velocity and acceleration to rest."""
 
     def __init__(self, t0, duracion, p0, v0, a0, destino):
         self.t0, self.T = float(t0), float(duracion)
@@ -15,7 +15,7 @@ class TramoQuintico:
             or self.T <= 0
             or any(x.shape != p0.shape or not np.all(np.isfinite(x)) for x in (p0, v0, a0, destino))
         ):
-            raise ValueError('Condiciones de tramo quíntico inválidas')
+            raise ValueError('Invalid quintic segment conditions')
         c0, c1, c2 = p0, self.T * v0, 0.5 * self.T**2 * a0
         rhs = np.stack([destino - c0 - c1 - c2, -c1 - 2 * c2, -2 * c2])
         ultimos = np.linalg.solve(
@@ -43,17 +43,17 @@ class ReferenciaLineal:
             or dt <= 0
             or periodo < dt
         ):
-            raise ValueError('Parámetros de referencia lineal inválidos')
+            raise ValueError('Invalid linear reference parameters')
         self.n = int(round(periodo / dt))
         self.T = self.n * dt
         if not np.isclose(self.T, periodo, rtol=0, atol=1e-10):
-            raise ValueError('El periodo debe ser múltiplo del paso físico')
+            raise ValueError('The period must be a multiple of the physics step')
         self.tick0 = int(tick) - self.n
 
     def programar(self, q_siguiente, tick):
         q = np.asarray(q_siguiente, float)
         if q.shape != self.q1.shape or not np.all(np.isfinite(q)):
-            raise ValueError('Nodo articular inválido')
+            raise ValueError('Invalid joint node')
         self.q0, self.q1, self.tick0 = self.q1.copy(), q.copy(), int(tick)
 
     def evaluar(self, tick):

@@ -1,4 +1,4 @@
-"""Métricas y figuras de esfuerzo, seguimiento y balance a partir de los datos registrados."""
+"""Effort, tracking and balance metrics and figures from the logged data."""
 
 import csv
 import json
@@ -8,9 +8,9 @@ import numpy as np
 
 
 def error_alineado(a, dt):
-    """Error entre la referencia y la posición medida en el mismo instante.
+    """Error between the reference and the position measured at the same instant.
 
-    Donde falta la muestra queda NaN.
+    Missing samples stay as NaN.
     """
     t = np.asarray(a['t'])
     if 'qa_inicio' in a and 't_referencia' in a:
@@ -80,7 +80,7 @@ def estadisticas_articulares(a, nombres, limites, dt, error):
     return salida
 
 
-# Unidades de cada señal del registro.
+# Units of each logged signal.
 UNIDADES_ERROR = {
     **{
         k: 'm'
@@ -106,7 +106,7 @@ UNIDADES_ERROR = {
 
 
 def _figura(nfilas=2, ancho=16, alto=11):
-    # Figura independiente, para no cerrar otras ventanas.
+    # Independent figure, so that other windows are not closed.
     from matplotlib.figure import Figure
     from matplotlib.backends.backend_agg import FigureCanvasAgg
 
@@ -120,7 +120,7 @@ def _nombre(n):
 
 
 def generar_diagnostico(a, evaluacion, prefijo, nombres, limites, dt, log=None):
-    """Guarda un CSV, un JSON y cuatro figuras con el diagnóstico de la prueba."""
+    """Save a CSV, a JSON and four figures with the diagnostics of the trial."""
     prefijo = Path(prefijo)
     prefijo.parent.mkdir(parents=True, exist_ok=True)
     nombres = np.asarray(nombres).astype(str)
@@ -129,8 +129,8 @@ def generar_diagnostico(a, evaluacion, prefijo, nombres, limites, dt, log=None):
     inicio = evaluacion['inicio_tarea_s']
     mask = np.asarray(a['t']) > inicio + 1e-10
     if not mask.any():
-        raise ValueError('No hay muestras en el intervalo de tarea')
-    # Solo señales con eje temporal, no metadatos escalares del archivo NPZ.
+        raise ValueError('There are no samples in the task interval')
+    # Only signals with a time axis, not scalar metadata of the NPZ file.
     z = {
         k: np.asarray(a[k])[mask]
         for k in (
@@ -225,9 +225,9 @@ def generar_diagnostico(a, evaluacion, prefijo, nombres, limites, dt, log=None):
         tarea_completada=evaluacion.get('tarea_completada'),
         cumple_criterios_registrados=evaluacion.get('cumple_criterios_registrados'),
         motivos_no_validacion=evaluacion.get('motivos_no_validacion', []),
-        limites='limites de torque del URDF',
-        esfuerzo='integral tau^2 dt [Nm^2 s]; no es energia ni temperatura',
-        seguimiento='error del servo respecto a q_ref; no equivale al error de la tarea cartesiana',
+        limites='URDF torque limits',
+        esfuerzo='integral tau^2 dt [Nm^2 s]; it is neither energy nor temperature',
+        seguimiento='servo error with respect to q_ref; not the same as the Cartesian task error',
         transferencia_fisica_validada=False,
     )
     if log is not None:
@@ -242,7 +242,7 @@ def generar_diagnostico(a, evaluacion, prefijo, nombres, limites, dt, log=None):
                     fraccion_negativa_entre_validas=(
                         float((v[validos] < 0).mean()) if validos.any() else None
                     ),
-                    interpretacion='CoM fuera no implica por si solo fallo de marcha dinamica; CoP no prueba estabilidad completa',
+                    interpretacion='CoM outside does not by itself mean a dynamic gait failure; CoP does not prove full stability',
                 )
     if 'margen_cop_carga_instantanea_m' in a:
         resumen.setdefault('balance_indicadores', {})
@@ -279,18 +279,18 @@ def generar_diagnostico(a, evaluacion, prefijo, nombres, limites, dt, log=None):
     sat = (ratio > 0.95).mean(axis=0) * 100
     etiquetas = [_nombre(n) for n in nombres]
     y = np.arange(len(nombres))
-    titulo = prefijo.name + ' · muestras físicas crudas · sin suavizado'
+    titulo = prefijo.name + ' · raw physical samples · no smoothing'
     f, axs = _figura(alto=12)
     ax = axs[0, 0]
-    ax.barh(y, pico, color='#c9d5df', label='Pico absoluto')
+    ax.barh(y, pico, color='#c9d5df', label='Absolute peak')
     ax.barh(y, rms, height=0.45, color='#236aa0', label='RMS')
-    ax.axvline(95, color='darkorange', ls=':', label='Umbral provisional 95 %')
-    ax.axvline(100, color='crimson', ls='--', label='Límite URDF')
+    ax.axvline(95, color='darkorange', ls=':', label='Provisional threshold 95 %')
+    ax.axvline(100, color='crimson', ls='--', label='URDF limit')
     ax.set(
         yticks=y,
         yticklabels=etiquetas,
-        xlabel='Torque / límite URDF [%]',
-        title='Pico y esfuerzo RMS por articulación',
+        xlabel='Torque / URDF limit [%]',
+        title='Peak and RMS effort per joint',
     )
     ax.invert_yaxis()
     ax.legend(fontsize=8)
@@ -304,13 +304,13 @@ def generar_diagnostico(a, evaluacion, prefijo, nombres, limites, dt, log=None):
             va='center',
             fontsize=7,
         )
-    ax.axvline(5, color='crimson', ls='--', label='Criterio provisional 5 %')
+    ax.axvline(5, color='crimson', ls='--', label='Provisional criterion 5 %')
     ax.set(
         yticks=y,
         yticklabels=etiquetas,
         xlim=(0, max(8, sat.max() * 1.35 + 4)),
-        xlabel='Tiempo con |torque| >95 % [% de la tarea]',
-        title='Cerca del límite · etiqueta: porcentaje y episodio más largo',
+        xlabel='Time with |torque| >95 % [% of the task]',
+        title='Near the limit · label: percentage and longest episode',
     )
     ax.invert_yaxis()
     ax.legend(fontsize=8)
@@ -318,32 +318,32 @@ def generar_diagnostico(a, evaluacion, prefijo, nombres, limites, dt, log=None):
     axs[1, 0].axhline(95, color='darkorange', ls=':')
     axs[1, 0].axhline(100, color='crimson', ls='--')
     axs[1, 0].set(
-        xlabel='Tiempo de tarea [s]',
-        ylabel='Máximo entre motores [%]',
-        title='Motor más exigido en cada paso · todos los picos incluidos',
+        xlabel='Task time [s]',
+        ylabel='Maximum among motors [%]',
+        title='Most loaded motor at each step · all peaks included',
     )
-    # Intervalo a ampliar: el indicado o el de mayor torque.
+    # Interval to zoom: the given one or the one with the largest torque.
     demanda = np.where(z['modo_torque'] & np.isfinite(solicitado), abs(solicitado) / limites, ratio)
     k, j = np.unravel_index(np.argmax(demanda), demanda.shape)
     ventana = abs(t - t[k]) <= 0.25
     ax = axs[1, 1]
-    ax.plot(t[ventana], aplicado[ventana, j], '.-', ms=2, lw=0.8, label='Aplicado durante el paso')
+    ax.plot(t[ventana], aplicado[ventana, j], '.-', ms=2, lw=0.8, label='Applied during the step')
     if np.isfinite(solicitado[:, j]).any():
-        ax.plot(t[ventana], solicitado[ventana, j], lw=0.8, label='Solicitado antes de recorte')
+        ax.plot(t[ventana], solicitado[ventana, j], lw=0.8, label='Requested before clipping')
     else:
         ax.text(
             0.02,
             0.03,
-            'Demanda del servo interno de posición: no disponible',
+            'Demand of the internal position servo: not available',
             transform=ax.transAxes,
             fontsize=8,
         )
     for signo in (-1, 1):
         ax.axhline(signo * limites[j], color='crimson', ls='--', lw=0.8)
     ax.set(
-        xlabel='Tiempo de tarea [s]',
+        xlabel='Task time [s]',
         ylabel='Torque [Nm]',
-        title='Detalle de mayor demanda: ' + etiquetas[j],
+        title='Detail of the highest demand: ' + etiquetas[j],
     )
     ax.legend(fontsize=8)
     for ax in axs.flat:
@@ -377,54 +377,54 @@ def generar_diagnostico(a, evaluacion, prefijo, nombres, limites, dt, log=None):
         ]
     )
     for ax, vals, tit in (
-        (axs[0, 0], erms, 'RMS del error articular'),
-        (axs[0, 1], emax, 'Máximo absoluto del error articular'),
+        (axs[0, 0], erms, 'RMS of the joint error'),
+        (axs[0, 1], emax, 'Absolute maximum of the joint error'),
     ):
         ax.barh(y, np.rad2deg(vals), color='#236aa0')
-        ax.set(yticks=y, yticklabels=etiquetas, xlabel='Error [grados]', title=tit)
+        ax.set(yticks=y, yticklabels=etiquetas, xlabel='Error [degrees]', title=tit)
         ax.invert_yaxis()
     j = int(np.nanargmax(erms)) if np.isfinite(erms).any() else 0
     medido_inicio = z['qa_ref'] - error
-    axs[1, 0].plot(t_ref, np.rad2deg(z['qa_ref'][:, j]), '--', lw=1, label='Referencia')
+    axs[1, 0].plot(t_ref, np.rad2deg(z['qa_ref'][:, j]), '--', lw=1, label='Reference')
     axs[1, 0].plot(
-        t_ref, np.rad2deg(medido_inicio[:, j]), lw=0.7, label='Medido en el mismo instante'
+        t_ref, np.rad2deg(medido_inicio[:, j]), lw=0.7, label='Measured at the same instant'
     )
     axs[1, 0].set(
-        title='Mayor RMS: ' + etiquetas[j],
-        xlabel='Tiempo de referencia [s]',
-        ylabel='Ángulo [grados]',
+        title='Largest RMS: ' + etiquetas[j],
+        xlabel='Reference time [s]',
+        ylabel='Angle [degrees]',
     )
     axs[1, 0].legend(fontsize=8)
     axs[1, 1].plot(t_ref, np.rad2deg(error[:, j]), lw=0.65, color='#d46b35')
     axs[1, 1].set(
-        title='Error referencia − medición · sin filtro',
-        xlabel='Tiempo de referencia [s]',
-        ylabel='Error [grados]',
+        title='Error reference − measurement · unfiltered',
+        xlabel='Reference time [s]',
+        ylabel='Error [degrees]',
     )
     for ax in axs.flat:
         ax.grid(alpha=0.2)
         ax.tick_params(axis='y', labelsize=8)
     f.suptitle(
-        prefijo.name + ' · seguimiento articular con tiempos alineados\n'
-        'RMS bajo no sustituye verificar CoM, pies, manos, contactos y tarea completa.',
+        prefijo.name + ' · joint tracking with aligned times\n'
+        'A low RMS does not replace checking CoM, feet, hands, contacts and the full task.',
         fontsize=12,
     )
     f.savefig(rutas['seguimiento'], dpi=125)
 
     f, axs = _figura(alto=8)
     for j, lado in enumerate('LR'):
-        axs[0, 0].plot(t, z['fz'][:, j], lw=0.6, label='Pie ' + lado)
+        axs[0, 0].plot(t, z['fz'][:, j], lw=0.6, label='Foot ' + lado)
     axs[0, 0].set(
-        title='Normal de contacto pie–suelo, cruda',
-        xlabel='Tiempo de tarea [s]',
-        ylabel='Fuerza [N]',
+        title='Foot–ground normal force, raw',
+        xlabel='Task time [s]',
+        ylabel='Force [N]',
     )
     axs[0, 0].legend(fontsize=8)
     if 'grip_fn' in z and np.isfinite(z['grip_fn']).any():
         for j, lado in enumerate('LR'):
-            axs[0, 1].plot(t, z['grip_fn'][:, j], lw=0.6, label='Mano ' + lado)
+            axs[0, 1].plot(t, z['grip_fn'][:, j], lw=0.6, label='Hand ' + lado)
         axs[0, 1].set(
-            title='Normal mano–objeto · incluye aproximación y apertura', ylabel='Fuerza [N]'
+            title='Hand–object normal force · includes approach and opening', ylabel='Force [N]'
         )
     else:
         for j, lado in enumerate('LR'):
@@ -432,17 +432,17 @@ def generar_diagnostico(a, evaluacion, prefijo, nombres, limites, dt, log=None):
                 t,
                 z['apoyo_observado'][:, j].astype(int) + 1.2 * j,
                 where='post',
-                label='Pie ' + lado,
+                label='Foot ' + lado,
                 lw=0.8,
             )
         axs[0, 1].set(
-            title='Apoyo detectado · cada traza indica 0/1', ylabel='Contacto (R desplazado +1.2)'
+            title='Detected support · each trace is 0/1', ylabel='Contact (R shifted +1.2)'
         )
-    axs[0, 1].set_xlabel('Tiempo de tarea [s]')
+    axs[0, 1].set_xlabel('Task time [s]')
     axs[0, 1].legend(fontsize=8)
     for ax, unidad, factor, etiqueta in (
         (axs[1, 0], 'm', 1000, 'Error [mm]'),
-        (axs[1, 1], 'rad', 180 / np.pi, 'Error [grados]'),
+        (axs[1, 1], 'rad', 180 / np.pi, 'Error [degrees]'),
     ):
         hay = False
         if log is not None and 't' in log:
@@ -458,8 +458,8 @@ def generar_diagnostico(a, evaluacion, prefijo, nombres, limites, dt, log=None):
                 ax.plot(lt, factor * v, lw=0.7, label=k)
                 hay = True
         ax.set(
-            title='Errores de tarea · log del escenario',
-            xlabel='Tiempo de tarea según log [s]',
+            title='Task errors · scenario log',
+            xlabel='Task time from the log [s]',
             ylabel=etiqueta,
         )
         if hay:
@@ -468,7 +468,7 @@ def generar_diagnostico(a, evaluacion, prefijo, nombres, limites, dt, log=None):
             ax.text(
                 0.5,
                 0.5,
-                'Sin señal de esta unidad en el log disponible',
+                'No signal with this unit in the available log',
                 ha='center',
                 transform=ax.transAxes,
                 fontsize=9,
@@ -476,13 +476,13 @@ def generar_diagnostico(a, evaluacion, prefijo, nombres, limites, dt, log=None):
     for ax in axs.flat:
         ax.grid(alpha=0.2)
     f.suptitle(
-        prefijo.name + ' · contacto y seguimiento de la tarea\n'
-        'Contactos simulados; los ceros fuera del agarre no implican fallo.',
+        prefijo.name + ' · contact and task tracking\n'
+        'Simulated contacts; zeros outside the grasp do not mean a failure.',
         fontsize=12,
     )
     f.savefig(rutas['contactos'], dpi=125)
 
-    # El filtro solo se usa para dibujar.
+    # The filter is only used for drawing.
     from .graficas import filtrar, zmp_lip
 
     f, axs = _figura(alto=9)
@@ -491,13 +491,13 @@ def generar_diagnostico(a, evaluacion, prefijo, nombres, limites, dt, log=None):
     cop_visual = filtrar(cop, ventana)
     for j, eje in enumerate('xy'):
         ax = axs[0, j]
-        ax.plot(t, cop[:, j], color='#787878', lw=0.55, alpha=0.7, label='CoP de contactos, crudo')
+        ax.plot(t, cop[:, j], color='#787878', lw=0.55, alpha=0.7, label='CoP from contacts, raw')
         ax.plot(
-            t, cop_visual[:, j], color='#cc8900', lw=1, label='Media centrada 150 ms · solo visual'
+            t, cop_visual[:, j], color='#cc8900', lw=1, label='Centered mean 150 ms · display only'
         )
         ax.set(
-            title='CoP ' + eje + ' global · el avance del robot cambia esta coordenada',
-            xlabel='Tiempo de tarea [s]',
+            title='CoP ' + eje + ' global · the robot advance changes this coordinate',
+            xlabel='Task time [s]',
             ylabel=eje + ' [m]',
         )
         ax.legend(fontsize=8)
@@ -508,16 +508,16 @@ def generar_diagnostico(a, evaluacion, prefijo, nombres, limites, dt, log=None):
             np.asarray(a['margen_cop_confirmado_m'])[mask] * 1000,
             color='#b37b76',
             lw=0.6,
-            label='Apoyo confirmado (detector con persistencia)',
+            label='Confirmed support (detector with persistence)',
         )
         ax.plot(
             t,
             np.asarray(a['margen_cop_carga_instantanea_m'])[mask] * 1000,
             color='#236aa0',
             lw=0.8,
-            label='Pies con carga en el mismo paso físico',
+            label='Loaded feet at the same physics step',
         )
-        ax.axhline(0, color='crimson', ls='--', label='Borde de rectángulos nominales de los pies')
+        ax.axhline(0, color='crimson', ls='--', label='Edge of the nominal foot rectangles')
         ax.legend(fontsize=7)
     elif log is not None and 'margen_CoP' in log and 't' in log:
         lt = np.asarray(log['t'])
@@ -528,29 +528,29 @@ def generar_diagnostico(a, evaluacion, prefijo, nombres, limites, dt, log=None):
             margen * 1000,
             color='#787878',
             lw=0.7,
-            label='Log: CoP promediado / apoyo confirmado final',
+            label='Log: averaged CoP / final confirmed support',
         )
         ax.plot(
             lt,
             filtrar(margen, w) * 1000,
             color='#cc8900',
             lw=1,
-            label='Media centrada · solo visual',
+            label='Centered mean · display only',
         )
-        ax.axhline(0, color='crimson', ls='--', label='Borde del polígono usado en el log')
+        ax.axhline(0, color='crimson', ls='--', label='Edge of the polygon used in the log')
         ax.legend(fontsize=8)
     else:
         ax.text(
             0.5,
             0.5,
-            'Sin polígono/margen registrado en este ensayo',
+            'No polygon/margin logged in this trial',
             ha='center',
             transform=ax.transAxes,
         )
     ax.set(
-        title='Margen del CoP · distinguir carga y apoyo confirmado',
-        xlabel='Tiempo de tarea [s]',
-        ylabel='Margen [mm]',
+        title='CoP margin · load and confirmed support are different',
+        xlabel='Task time [s]',
+        ylabel='Margin [mm]',
     )
     ax = axs[1, 1]
     if log is not None and all(k in log for k in ('t', 'com', 'cop')) and len(log['t']) > 2:
@@ -558,22 +558,22 @@ def generar_diagnostico(a, evaluacion, prefijo, nombres, limites, dt, log=None):
         estimado = zmp_lip(lt, log['com'])
         diferencia = estimado - np.asarray(log['cop'])
         for j, eje in enumerate('xy'):
-            ax.plot(lt, diferencia[:, j] * 1000, lw=0.7, label='Componente ' + eje)
+            ax.plot(lt, diferencia[:, j] * 1000, lw=0.7, label='Component ' + eje)
         ax.legend(fontsize=8)
     else:
         ax.text(
-            0.5, 0.5, 'Sin datos para estimar ZMP desde CoM', ha='center', transform=ax.transAxes
+            0.5, 0.5, 'No data to estimate the ZMP from the CoM', ha='center', transform=ax.transAxes
         )
     ax.set(
-        title='ZMP estimado desde CoM − CoP de contactos\nDiferencia de modelo/derivación; no es error articular',
-        xlabel='Tiempo según log [s]',
-        ylabel='Diferencia [mm]',
+        title='ZMP estimated from CoM − CoP from contacts\nModel/differentiation difference; not a joint error',
+        xlabel='Time from the log [s]',
+        ylabel='Difference [mm]',
     )
     for ax in axs.flat:
         ax.grid(alpha=0.2)
     f.suptitle(
-        prefijo.name + ' · qué cambia el suavizado de las figuras\n'
-        'La media centrada mezcla instantes; no valida apoyos ni modifica el controlador.',
+        prefijo.name + ' · what the smoothing of the figures changes\n'
+        'The centered mean mixes instants; it does not validate supports or change the controller.',
         fontsize=12,
     )
     f.savefig(rutas['balance'], dpi=125)

@@ -1,22 +1,22 @@
 """
-Modelo del humanoide Hi (HighTorque, 25 GDL) usando Pinocchio (cinemática y dinámica)
-y PyBullet (simulación / visualización).
+Model of the Hi humanoid (HighTorque, 25 DoF) with Pinocchio (kinematics and dynamics)
+and PyBullet (simulation / display).
 
-Convenciones (las mismas de los códigos de clase):
-* Configuración de PyBullet / "estado": base_pos (3), base_quat [x,y,z,w] (4), qj (25)
-* Configuración de Pinocchio: q = [p_B, quat_B, qj] in R^32
-* Velocidad generalizada usada en el control:
+Conventions (same as in the class code):
+* PyBullet configuration / "state": base_pos (3), base_quat [x,y,z,w] (4), qj (25)
+* Pinocchio configuration: q = [p_B, quat_B, qj] in R^32
+* Generalized velocity used in control:
       nu = [ ^W v_B, ^W w_B, dq_a ] in R^31
-  donde las velocidades lineal y angular de la base están expresadas en el mundo.
-  (Pinocchio usa internamente las velocidades de la base en el marco local B).
+  where the linear and angular velocities of the base are expressed in the world.
+  (Pinocchio uses the base velocities in the local frame B).
 """
 import os
 import re
 import sys
 
-# En Windows, si el entorno de conda no está activado (p. ej. kernel elegido en VS Code), faltan en
-# el PATH las DLL de MKL que numpy carga en la primera multiplicación de matrices y el kernel muere
-# sin mensaje. Se agrega Library\bin del entorno al PATH.
+# On Windows, if the conda environment is not activated (e.g. kernel chosen in VS Code), the PATH
+# does not include the MKL DLLs that numpy loads in the first matrix product and the kernel dies
+# without a message. The Library\bin folder of the environment is added to the PATH.
 _LIB_BIN = os.path.join(sys.prefix, "Library", "bin")
 if os.name == "nt" and os.path.isdir(_LIB_BIN) and \
         _LIB_BIN.lower() not in os.environ.get("PATH", "").lower().split(os.pathsep):
@@ -29,7 +29,7 @@ import pinocchio as pin
 
 
 # ----------------------------------------------------------------------------
-# Rutas
+# Paths
 # ----------------------------------------------------------------------------
 _DIR = os.path.dirname(os.path.abspath(__file__))
 URDF_ORIGINAL = os.path.normpath(os.path.join(_DIR, "robot_urdf", "hi_25dof", "urdf", "hi_25dof.urdf"))
@@ -38,10 +38,10 @@ URDF_PATH = os.path.join(_DIR, "modelo", "hi_25dof_pb.urdf")
 
 def preparar_urdf(origen=URDF_ORIGINAL, destino=URDF_PATH):
     """
-    Genera una copia del URDF apta para PyBullet y Pinocchio:
-    * Elimina el eslabón "world" y la articulación "floating" (la base flotante se
-      agrega en Pinocchio con JointModelFreeFlyer y PyBullet la maneja por defecto).
-    * Cambia las rutas "package://hi_25dof/..." por rutas relativas.
+    Create a copy of the URDF that works in PyBullet and Pinocchio:
+    * Removes the "world" link and the "floating" joint (the floating base is added in Pinocchio
+      with JointModelFreeFlyer, and PyBullet handles it by default).
+    * Changes the "package://hi_25dof/..." paths into relative paths.
     """
     with open(origen, encoding="utf-8") as f:
         txt = f.read()
@@ -56,9 +56,9 @@ def preparar_urdf(origen=URDF_ORIGINAL, destino=URDF_PATH):
 
 
 # ----------------------------------------------------------------------------
-# Datos geométricos del robot
+# Robot geometry
 # ----------------------------------------------------------------------------
-# Nombres de las 25 articulaciones actuadas (orden de PyBullet = orden del URDF)
+# Names of the 25 actuated joints (PyBullet order = URDF order)
 PIERNA_IZQ = ["l_hip_pitch_joint", "l_hip_roll_joint", "l_hip_thigh_joint",
               "l_hip_calf_joint", "l_ankle_pitch_joint", "l_ankle_roll_joint"]
 PIERNA_DER = [n.replace("l_", "r_", 1) for n in PIERNA_IZQ]
@@ -68,19 +68,19 @@ BRAZO_IZQ = ["l_shoulder_pitch_joint", "l_shoulder_roll_joint", "l_upper_arm_joi
 BRAZO_DER = [n.replace("l_", "r_", 1) for n in BRAZO_IZQ]
 CABEZA = ["head_yaw_joint", "head_pitch_joint"]
 
-# Planta del pie respecto del eslabón {ankle_roll} (obtenida de la malla de colisión
-# ankle_roll_simplify.STL): x en [-0.067, 0.1105], y en [-0.032, 0.033], z = -0.044
+# Sole relative to the link {ankle_roll} (from the collision mesh ankle_roll_simplify.STL):
+# x in [-0.067, 0.1105], y in [-0.032, 0.033], z = -0.044
 SOLE_OFFSET = np.array([0.0218, 0.0, -0.044])
 PIE_LARGO, PIE_ANCHO = 0.177, 0.065
-# Esquinas de la planta (respecto del marco de la planta), útiles para el polígono de soporte
+# Corners of the sole (in the sole frame), used for the support polygon
 SOLE_CORNERS = np.array([[ 0.085,  0.030, 0.0],
                          [ 0.085, -0.030, 0.0],
                          [-0.085,  0.030, 0.0],
                          [-0.085, -0.030, 0.0]])
-# Punto de la mano respecto del eslabón {wrist}
+# Hand point relative to the link {wrist}
 HAND_OFFSET = np.array([0.0, 0.0, -0.055])
 
-# Marcos operacionales que se añaden al modelo de Pinocchio
+# Operational frames added to the Pinocchio model
 FRAMES_EXTRA = {
     "l_sole": ("l_ankle_roll_link", SOLE_OFFSET),
     "r_sole": ("r_ankle_roll_link", SOLE_OFFSET),
@@ -90,7 +90,7 @@ FRAMES_EXTRA = {
 BASE_FRAME = "base_link"
 TORSO_FRAME = "waist_yaw_link"
 
-# Postura nominal (rodillas flexionadas, similar a la sugerida por el fabricante)
+# Nominal posture (bent knees, similar to the one suggested by the manufacturer)
 POSTURA_NOMINAL = {
     "l_hip_pitch_joint": -0.25, "l_hip_calf_joint": 0.65, "l_ankle_pitch_joint": -0.40,
     "r_hip_pitch_joint": -0.25, "r_hip_calf_joint": 0.65, "r_ankle_pitch_joint": -0.40,
@@ -100,11 +100,11 @@ POSTURA_NOMINAL = {
 
 
 # ----------------------------------------------------------------------------
-# Funciones auxiliares (cuaterniones / rotaciones) - formato [x, y, z, w]
+# Helper functions (quaternions / rotations) - format [x, y, z, w]
 # ----------------------------------------------------------------------------
 def quat_multiply(q1, q2):
     """
-    Multiplicación de cuaterniones
+    Quaternion product
     """
     x1, y1, z1, w1 = q1
     x2, y2, z2, w2 = q2
@@ -116,7 +116,7 @@ def quat_multiply(q1, q2):
 
 def quat_from_rotvec(r):
     """
-    Cuaternión a partir de vector-ángulo
+    Quaternion from a rotation vector
     """
     a = np.linalg.norm(r)
     if a < 1e-14:
@@ -127,7 +127,7 @@ def quat_from_rotvec(r):
 
 def perturb_quat_world(q, delta):
     """
-    Multiplicación de un cuaternión con un incremento dado como vector-ángulo (en el mundo)
+    Product of a quaternion and an increment given as a rotation vector (in the world)
     """
     qn = quat_multiply(quat_from_rotvec(delta), q)
     return qn/np.linalg.norm(qn)
@@ -135,32 +135,32 @@ def perturb_quat_world(q, delta):
 
 def R_from_quat(q):
     """
-    Matriz de rotación a partir de un cuaternión
+    Rotation matrix from a quaternion
     """
     return pin.Quaternion(q[3], q[0], q[1], q[2]).normalized().toRotationMatrix()
 
 
 def orientation_error(Rdes, Rnow):
     """
-    Error entre dos matrices de rotación (expresado en el mundo)
+    Error between two rotation matrices (expressed in the world)
     """
     return pin.log3(Rdes @ Rnow.T)
 
 
 # ----------------------------------------------------------------------------
-# Clase principal
+# Main class
 # ----------------------------------------------------------------------------
 class HiRobot:
     def __init__(self, use_gui=False, gravedad=0.0, cargar_pybullet=True, dt_sim=1/240):
         """
-        Carga el robot en Pinocchio y (opcionalmente) en PyBullet.
-        - gravedad = 0 -> PyBullet solo como visualizador (como en clase)
-        - gravedad = -9.81 -> simulación dinámica
+        Load the robot in Pinocchio and (optionally) in PyBullet.
+        - gravedad = 0 -> PyBullet only as a viewer (as in class)
+        - gravedad = -9.81 -> dynamic simulation
         """
         if not os.path.exists(URDF_PATH):
             preparar_urdf()
 
-        # ----------- Pinocchio: inicialización ------------------
+        # ----------- Pinocchio: initialization ------------------
         self.model = pin.buildModelFromUrdf(URDF_PATH, pin.JointModelFreeFlyer())
         for name, (parent_link, offset) in FRAMES_EXTRA.items():
             parent_fid = self.model.getFrameId(parent_link)
@@ -178,7 +178,7 @@ class HiRobot:
         self.fid = {name: self.model.getFrameId(name) for name in
                     list(FRAMES_EXTRA) + [BASE_FRAME, TORSO_FRAME, "head_pitch_link"]}
 
-        # Nombres de articulaciones actuadas en el orden del URDF
+        # Names of the actuated joints in URDF order
         self.joint_names = PIERNA_IZQ + PIERNA_DER + CINTURA + BRAZO_IZQ + BRAZO_DER + CABEZA
         self.pin_joint_ids = [self.model.getJointId(n) for n in self.joint_names]
         self.pin_q_indices = np.array([self.model.idx_qs[j] for j in self.pin_joint_ids])
@@ -189,7 +189,7 @@ class HiRobot:
         self.tau_max = self.model.effortLimit[self.pin_v_indices].copy()
         self.idx = {n: i for i, n in enumerate(self.joint_names)}
 
-        # ----------- PyBullet: inicialización ------------------
+        # ----------- PyBullet: initialization ------------------
         self.robot_id = None
         if cargar_pybullet:
             self.client = p.connect(p.GUI if use_gui else p.DIRECT)
@@ -208,7 +208,7 @@ class HiRobot:
             self.motor_ids = [pb_names[n] for n in self.joint_names]
             self.link_ids = {p.getJointInfo(self.robot_id, j)[12].decode(): j
                              for j in range(p.getNumJoints(self.robot_id))}
-            # Marco inercial local de la base (PyBullet diagonaliza la inercia)
+            # Local inertial frame of the base (PyBullet diagonalizes the inertia)
             dyn = p.getDynamicsInfo(self.robot_id, -1)
             self.base_inertial = (dyn[3], dyn[4])
             self.base_inertial_inv = p.invertTransform(dyn[3], dyn[4])
@@ -218,11 +218,11 @@ class HiRobot:
                                              cameraPitch=-15, cameraTargetPosition=[0, 0, 0.4])
 
     # ------------------------------------------------------------------
-    # Configuraciones
+    # Configurations
     # ------------------------------------------------------------------
     def postura_nominal(self):
         """
-        Vector qj (25) de la postura nominal
+        Vector qj (25) of the nominal posture
         """
         qj = np.zeros(self.na)
         for n, v in POSTURA_NOMINAL.items():
@@ -231,8 +231,8 @@ class HiRobot:
 
     def pin_q_from_state(self, base_pos, base_quat, qj):
         """
-        Convierte (base_pos, base_quat [x,y,z,w], qj) al vector q de Pinocchio
-        (todas las articulaciones del Hi son de revolución con límites: nq = 1)
+        Convert (base_pos, base_quat [x,y,z,w], qj) into the Pinocchio vector q
+        (all the Hi joints are revolute with limits: nq = 1)
         """
         q = pin.neutral(self.model)
         q[:3] = base_pos
@@ -245,7 +245,7 @@ class HiRobot:
 
     def base_sobre_piso(self, qj, base_quat=(0, 0, 0, 1), xy=(0.0, 0.0)):
         """
-        Posición de la base tal que la planta del pie más bajo quede en z = 0
+        Base position such that the sole of the lowest foot is at z = 0
         """
         q = self.pin_q_from_state([xy[0], xy[1], 0.0], base_quat, qj)
         self.update(q)
@@ -253,11 +253,11 @@ class HiRobot:
         return np.array([xy[0], xy[1], -z_min])
 
     # ------------------------------------------------------------------
-    # Cinemática (Pinocchio)
+    # Kinematics (Pinocchio)
     # ------------------------------------------------------------------
     def update(self, q):
         """
-        Actualiza cinemática directa, jacobianos y marcos
+        Update forward kinematics, Jacobians and frames
         """
         pin.forwardKinematics(self.model, self.data, q)
         pin.computeJointJacobians(self.model, self.data, q)
@@ -265,14 +265,14 @@ class HiRobot:
 
     def pose(self, frame):
         """
-        Pose (SE3) de un marco en el mundo (llamar antes a update)
+        Pose (SE3) of a frame in the world (call update first)
         """
         fid = self.fid[frame] if isinstance(frame, str) else frame
         return self.data.oMf[fid]
 
     def S_world(self, q):
         """
-        Matriz S tal que v_pin = S nu, con nu = [^W v_B, ^W w_B, dq_a] (convención de clase)
+        Matrix S such that v_pin = S nu, with nu = [^W v_B, ^W w_B, dq_a] (class convention)
         """
         R_WB = R_from_quat(q[3:7])
         S = np.zeros((self.nv, self.nv))
@@ -284,9 +284,9 @@ class HiRobot:
 
     def jacobian(self, frame, q, ref=pin.ReferenceFrame.LOCAL_WORLD_ALIGNED, S=None):
         """
-        Jacobiano (6 x 31) de un marco para nu = [^W v_B, ^W w_B, dq_a].
-        Por defecto: velocidad lineal del origen del marco y angular, en ejes del mundo.
-        Requiere haber llamado a update(q).
+        Jacobian (6 x 31) of a frame for nu = [^W v_B, ^W w_B, dq_a].
+        By default: linear velocity of the frame origin and angular velocity, in world axes.
+        update(q) must be called first.
         """
         fid = self.fid[frame] if isinstance(frame, str) else frame
         Jnative = pin.getFrameJacobian(self.model, self.data, fid, ref)
@@ -296,7 +296,7 @@ class HiRobot:
 
     def com(self, q, S=None):
         """
-        Posición del centro de masa y su Jacobiano (3 x 31) para nu
+        Position of the center of mass and its Jacobian (3 x 31) for nu
         """
         c = pin.centerOfMass(self.model, self.data, q).copy()
         Jc = pin.jacobianCenterOfMass(self.model, self.data, q)
@@ -307,7 +307,7 @@ class HiRobot:
     @staticmethod
     def integrate_state(base_pos, base_quat, qj, nu, dt):
         """
-        Integración de la base flotante y valores articulares (nu con base en el mundo)
+        Integration of the floating base and the joint values (nu with the base in the world)
         """
         base_pos = base_pos + dt*nu[:3]
         base_quat = perturb_quat_world(base_quat, dt*nu[3:6])
@@ -315,11 +315,11 @@ class HiRobot:
         return base_pos, base_quat, qj
 
     # ------------------------------------------------------------------
-    # Dinámica (Pinocchio, en coordenadas nativas v)
+    # Dynamics (Pinocchio, in native coordinates v)
     # ------------------------------------------------------------------
     def dinamica(self, q, v):
         """
-        Retorna M(q) y h(q, v) = C(q, v) v + g(q) tal que  M dv + h = S^T tau + J^T f
+        Return M(q) and h(q, v) = C(q, v) v + g(q) such that  M dv + h = S^T tau + J^T f
         """
         M = pin.crba(self.model, self.data, q)
         M = np.triu(M) + np.triu(M, 1).T
@@ -331,9 +331,9 @@ class HiRobot:
     # ------------------------------------------------------------------
     def set_pybullet_state(self, base_pos, base_quat, qj, nu=None):
         """
-        Asigna (cinemáticamente) el estado al robot de PyBullet.
-        PyBullet ubica la base en el marco inercial del base_link (centro de masa y ejes
-        principales de inercia), no en el origen del eslabón, por lo que se compensa.
+        Set the state of the PyBullet robot (kinematically).
+        PyBullet places the base at the inertial frame of base_link (center of mass and principal
+        axes of inertia), not at the link origin, so this is compensated.
         """
         pos_I, quat_I = p.multiplyTransforms(base_pos, base_quat, *self.base_inertial)
         r_com = np.asarray(pos_I) - np.asarray(base_pos)
@@ -348,7 +348,7 @@ class HiRobot:
 
     def get_pybullet_state(self):
         """
-        Lee el estado de PyBullet: base_pos, base_quat, qj, nu (base en el mundo)
+        Read the PyBullet state: base_pos, base_quat, qj, nu (base in the world)
         """
         pos_I, quat_I = p.getBasePositionAndOrientation(self.robot_id)
         vlin, vang = p.getBaseVelocity(self.robot_id)
@@ -362,8 +362,7 @@ class HiRobot:
 
     def desactivar_motores(self):
         """
-        Desactiva los motores de velocidad por defecto de PyBullet (necesario para
-        control por torque)
+        Turn off the default PyBullet velocity motors (needed for torque control)
         """
         p.setJointMotorControlArray(self.robot_id, self.motor_ids, p.VELOCITY_CONTROL,
                                     forces=[0.0]*self.na)

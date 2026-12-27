@@ -1,16 +1,16 @@
 """
-Clase Robot: simulación dinámica del Unitree H1-2 en PyBullet.
+Robot class: dynamic simulation of the Unitree H1-2 in PyBullet.
 
-Copia de la clase Robot usada con el Atom01 (basada en el notebook 06b-5, Laikago).
-La base flotante del H1-2 es el eslabón "pelvis"; en el código se le sigue llamando
-base_link (xb, quat_b). Dos detalles de PyBullet que se mantienen:
+Copy of the Robot class used with the Atom01 (based on notebook 06b-5, Laikago). The
+floating base of the H1-2 is the "pelvis" link; the code still calls it base_link (xb,
+quat_b). Two PyBullet details remain:
 
-1. Marco de la base. Con URDF_USE_INERTIA_FROM_FILE, PyBullet usa como "base" el
-   marco inercial en ejes principales. En el H1-2 está 4.7 cm debajo del origen de
-   la pelvis y rotado solo 0.7° (en el Atom01 eran ~37°). get_state() convierte todo
-   al marco de la pelvis, que es el que usa Pinocchio.
-2. Velocidad de la base. PyBullet da la velocidad lineal del centro de masa del
-   eslabón base; get_state() la convierte a la velocidad del origen de la pelvis.
+1. Base frame. With URDF_USE_INERTIA_FROM_FILE, PyBullet uses the inertial frame in
+   principal axes as the "base". In the H1-2 it is 4.7 cm below the pelvis origin and
+   rotated only 0.7° (~37° in the Atom01). get_state() converts everything to the pelvis
+   frame, the one used by Pinocchio.
+2. Base velocity. PyBullet gives the linear velocity of the center of mass of the base
+   link; get_state() converts it to the velocity of the pelvis origin.
 
 """
 
@@ -41,7 +41,7 @@ class Robot:
         self.client = p.connect(p.GUI if gui else p.DIRECT, options=opciones)
         Robot.ultimo = self
         if self.client < 0:
-            raise RuntimeError("No se pudo abrir PyBullet")
+            raise RuntimeError("Could not open PyBullet")
         c = self.client
 
         p.setAdditionalSearchPath(pybullet_data.getDataPath(), physicsClientId=c)
@@ -61,7 +61,7 @@ class Robot:
             physicsClientId=c,
         )
 
-        # Articulaciones actuadas (orden de PyBullet), límites y torques máximos
+        # Actuated joints (PyBullet order), limits and maximum torques
         self.motor_ids, self.motor_names = [], []
         self.q_min, self.q_max, self.tau_max, self.dq_max = [], [], [], []
         link_name_to_id = {}
@@ -99,13 +99,13 @@ class Robot:
         self.fz_pies = {f: 0.0 for f in 'LR'}
         self.contactos = []
         self.foot_link_ids = {pie: link_name_to_id[n] for pie, n in FOOT_LINKS.items()}
-        self.link_ids = link_name_to_id  # nombre de eslabón -> índice de PyBullet
-        # frictionAnchor evita que los pies "se arrastren" lentamente sobre el piso
-        # (sin esto PyBullet deja deslizar ~3 cm al agacharse con fricción 1.0).
-        # Suela "de goma": contacto algo flexible y fricción de giro (como en el Atom01).
-        # H1-2 (Fase 2, barrido de 15 variantes): con k = 3e6 N/m (valor del Atom01, 34 kg)
-        # el pie descargado gira/se desliza 8 mm al pasar el peso al otro pie; con
-        # k = 2e7-3e7 N/m y tobillo kp 0.3 se desliza < 1 mm. Ninguna variante se cayó.
+        self.link_ids = link_name_to_id  # link name -> PyBullet index
+        # frictionAnchor keeps the feet from creeping on the ground (without it PyBullet lets
+        # them slide ~3 cm when squatting with friction 1.0).
+        # "Rubber" sole: slightly flexible contact and spinning friction (as in the Atom01).
+        # H1-2 (Phase 2, sweep of 15 variants): with k = 3e6 N/m (value of the Atom01, 34 kg)
+        # the unloaded foot turns/slides 8 mm when the weight moves to the other foot; with
+        # k = 2e7-3e7 N/m and ankle kp 0.3 it slides < 1 mm. No variant fell.
         for pie_id in self.foot_link_ids.values():
             p.changeDynamics(
                 self.body_id,
@@ -118,19 +118,18 @@ class Robot:
                 physicsClientId=c,
             )
 
-        # Marco inercial de la base respecto de base_link (para las conversiones)
+        # Inertial frame of the base relative to base_link (for the conversions)
         self._base_inertial = p.getDynamicsInfo(self.body_id, -1, physicsClientId=c)[3:5]
 
-        # Ganancias del servo de posición de PyBullet (una por motor).
-        # kp_tobillo separado del resto. En el Atom01 (pie de 5.8 cm) el tobillo tenía que
-        # ser blando (0.1) en la caminata estática y 0.25 en la dinámica. En el H1-2 (pie de
-        # 8.5 cm) la Fase 2 funciona mejor con 0.3 (0.2 y 0.5 deslizan 3-7 mm); se
-        # revisará en las fases de pasos.
+        # Gains of the PyBullet position servo (one per motor).
+        # kp_tobillo is separate from the rest. In the Atom01 (5.8 cm foot) the ankle had to be
+        # soft (0.1) in the static walk and 0.25 in the dynamic one. In the H1-2 (8.5 cm foot)
+        # Phase 2 works best with 0.3 (0.2 and 0.5 slide 3-7 mm).
         self.kp = np.full(len(self.motor_ids), 0.3)
         self.kd = np.full(len(self.motor_ids), 1.0)
         self.kp[["ankle" in n for n in self.motor_names]] = kp_tobillo
 
-        # Marcadores: proyección del CoM (esfera roja) y polígono de soporte
+        # Markers: CoM projection (red sphere) and support polygon
         self.marker_z = 0.005
         vis = p.createVisualShape(
             p.GEOM_SPHERE, radius=0.015, rgbaColor=[0.95, 0.12, 0.12, 1], physicsClientId=c
@@ -139,7 +138,7 @@ class Robot:
         self.polygon_lines = []
 
         if gui:
-            # paneles=False: oculta los paneles laterales para que la escena use toda la ventana
+            # paneles=False: hides the side panels so that the scene uses the whole window
             p.configureDebugVisualizer(p.COV_ENABLE_GUI, int(paneles), physicsClientId=c)
             p.configureDebugVisualizer(p.COV_ENABLE_RGB_BUFFER_PREVIEW, 0, physicsClientId=c)
             p.configureDebugVisualizer(p.COV_ENABLE_DEPTH_BUFFER_PREVIEW, 0, physicsClientId=c)
@@ -160,9 +159,9 @@ class Robot:
     def _inertial_from_base_link(self, pos, orn):
         return p.multiplyTransforms(pos, orn, *self._base_inertial)
 
-    # ------------------------------------------------------------ interfaz
+    # ------------------------------------------------------------ interface
     def set_initial(self, xb, quat_b, qa):
-        """Impone la pose de base_link y los ángulos articulares (solo para inicializar)."""
+        """Set the base_link pose and the joint angles (only to initialize)."""
         pos_com, orn_com = self._inertial_from_base_link(list(xb), list(quat_b))
         p.resetBasePositionAndOrientation(
             self.body_id, pos_com, orn_com, physicsClientId=self.client
@@ -174,15 +173,15 @@ class Robot:
 
     def set_joints(self, qa_cmd, dqa_cmd=None):
         """
-        Envía referencias de posición (y opcionalmente de velocidad) a los servos.
-        El servo de PyBullet minimiza kp*(q_d - q) + kd*(dq_d - dq): si dq_d = 0
-        mientras el robot se mueve, el término kd frena el movimiento. Por eso, al
-        seguir trayectorias, conviene enviar la velocidad deseada dqa_cmd.
+        Send position (and optionally velocity) references to the servos.
+        The PyBullet servo minimizes kp*(q_d - q) + kd*(dq_d - dq): if dq_d = 0 while the
+        robot moves, the kd term brakes the motion. When tracking trajectories it is better
+        to send the desired velocity dqa_cmd.
         """
         self.set_joints_parcial(np.arange(len(self.motor_ids)), qa_cmd, dqa_cmd)
 
     def set_joints_parcial(self, idx, qa_cmd, dqa_cmd=None):
-        """Servo de posición solo para los motores idx (índices en motor_names)."""
+        """Position servo only for the motors idx (indices in motor_names)."""
         idx = np.asarray(idx, int)
         dqa_cmd = np.zeros(len(idx)) if dqa_cmd is None else np.asarray(dqa_cmd, float)
         if self._interpolacion_posicion is not None:
@@ -205,16 +204,16 @@ class Robot:
         )
 
     def activar_interpolacion_posicion(self, periodo_control):
-        """Interpola la referencia del HQP entre dos pasos de control.
+        """Interpolate the HQP reference between two control steps.
 
-        El controlador trabaja a 100 Hz y la simulación a 500 Hz; así el servo no recibe el
-        cambio completo de golpe.
+        The controller runs at 100 Hz and the simulation at 500 Hz, so the servo does not receive
+        the whole change at once.
         """
         if not np.isfinite(periodo_control) or periodo_control < self.sim_dt:
-            raise ValueError('Periodo de interpolación inválido')
+            raise ValueError('Invalid interpolation period')
         n = int(round(periodo_control / self.sim_dt))
         if not np.isclose(n * self.sim_dt, periodo_control, rtol=0, atol=1e-10):
-            raise ValueError('El periodo de control debe ser múltiplo del paso físico')
+            raise ValueError('The control period must be a multiple of the physics step')
         self._interpolacion_posicion = dict(
             n=n,
             T=n * self.sim_dt,
@@ -228,13 +227,13 @@ class Robot:
         qa_cmd, dqa_cmd = self._validar_referencia(idx, qa_cmd, dqa_cmd)
         c = self._interpolacion_posicion
         inicio = c['q1'][idx].copy()
-        # Si se cambia desde torque, no partir de un antiguo nodo de posición.
+        # When changing from torque, do not start from an old position node.
         en_torque = self._modo_torque[idx]
         if np.any(en_torque):
             inicio[en_torque] = self.get_joints()[idx[en_torque]]
         v = (qa_cmd - inicio) / c['T']
         if np.any(np.abs(v) > self.dq_max[idx] + 1e-6):
-            raise ValueError('Segmento interpolado fuera de velocidad URDF')
+            raise ValueError('Interpolated segment above the URDF velocity')
         c['q0'][idx], c['q1'][idx], c['v'][idx], c['k'][idx] = inicio, qa_cmd, v, 0
         self._modo_torque[idx] = False
         self._tau_solicitado[idx] = np.nan
@@ -254,8 +253,8 @@ class Robot:
 
     def modo_torque(self, idx):
         """
-        Control por torque en los motores idx: se apaga el motor de velocidad que PyBullet
-        trae por defecto (si no, frena la articulación) y desde ahí se usa set_torques().
+        Torque control of the motors idx: the default PyBullet velocity motor is turned off
+        (otherwise it brakes the joint) and from then on set_torques() is used.
         """
         idx = np.asarray(idx, int)
         self._modo_torque[idx] = True
@@ -270,11 +269,11 @@ class Robot:
         )
 
     def set_torques(self, idx, tau):
-        """Torques de los motores idx para el próximo paso de simulación (saturados)."""
+        """Torques of the motors idx for the next simulation step (saturated)."""
         idx = np.asarray(idx, int)
         tau = np.asarray(tau, float)
         if tau.shape != idx.shape or not np.all(np.isfinite(tau)):
-            raise ValueError('Comando de torque inválido')
+            raise ValueError('Invalid torque command')
         self._tau_solicitado[idx] = tau
         tau = np.clip(tau, -self.tau_max[idx], self.tau_max[idx])
         self._tau_aplicado[idx] = tau
@@ -290,13 +289,13 @@ class Robot:
     def _validar_referencia(self, idx, qa, dqa):
         qa, dqa = np.asarray(qa, float), np.asarray(dqa, float)
         if qa.shape != np.asarray(idx).shape or dqa.shape != qa.shape:
-            raise ValueError('Dimensión de referencia incorrecta')
+            raise ValueError('Wrong reference size')
         if not np.all(np.isfinite(qa)) or not np.all(np.isfinite(dqa)):
-            raise ValueError('Referencia no finita')
+            raise ValueError('Non-finite reference')
         if np.any(qa < self.q_min[idx] - 1e-6) or np.any(qa > self.q_max[idx] + 1e-6):
-            raise ValueError('Referencia fuera de límites articulares')
+            raise ValueError('Reference outside the joint limits')
         if np.any(np.abs(dqa) > self.dq_max[idx] + 1e-6):
-            raise ValueError('Referencia fuera de límites de velocidad URDF')
+            raise ValueError('Reference above the URDF velocity limits')
         return qa, dqa
 
     def _referencia_posicion(self, idx, qa, dqa):
@@ -310,7 +309,7 @@ class Robot:
         self._qa_ref[idx], self._dqa_ref[idx] = qa, dqa
 
     def marcar_inicio_tarea(self):
-        """Marca dónde empieza la tarea; lo anterior no entra en las métricas."""
+        """Mark where the task starts; what comes before is not part of the metrics."""
         self.t_inicio_tarea = self.t_fisico
 
     def observar_objeto(self, caja, ids_mano, marcos_mano=None):
@@ -319,7 +318,7 @@ class Robot:
         self.marcos_mano_observada = marcos_mano
 
     def medicion_objeto(self):
-        """Fuerzas de agarre y pose de la caja respecto de las manos."""
+        """Grip forces and box pose relative to the hands."""
         if self.objeto_observado is None:
             return dict(
                 grip_fn=np.full(2, np.nan),
@@ -372,7 +371,7 @@ class Robot:
         )
 
     def get_joints_vel(self, idx):
-        """(ángulos, velocidades) de los motores idx."""
+        """(angles, velocities) of the motors idx."""
         states = p.getJointStates(
             self.body_id, [self.motor_ids[i] for i in idx], physicsClientId=self.client
         )
@@ -384,18 +383,18 @@ class Robot:
 
     def get_state(self):
         """
-        Estado medido, expresado para base_link:
-          xb, quat_b : posición y cuaternión (x, y, z, w) de base_link en el mundo
-          vb, wb     : velocidad lineal del origen de base_link y velocidad angular (mundo)
-          qa, dqa    : ángulos y velocidades articulares (orden motor_names)
-          tau        : torque aplicado por los motores en el último paso [Nm]
+        Measured state, expressed for base_link:
+          xb, quat_b : position and quaternion (x, y, z, w) of base_link in the world
+          vb, wb     : linear velocity of the base_link origin and angular velocity (world)
+          qa, dqa    : joint angles and velocities (motor_names order)
+          tau        : torque applied by the motors in the last step [Nm]
         """
         c = self.client
         pos_com, orn_com = p.getBasePositionAndOrientation(self.body_id, physicsClientId=c)
         v_com, wb = p.getBaseVelocity(self.body_id, physicsClientId=c)
         xb, quat_b = self._base_link_from_inertial(pos_com, orn_com)
         xb, wb = np.asarray(xb), np.asarray(wb)
-        # v_origen = v_com + w x (p_origen - p_com)
+        # v_origin = v_com + w x (p_origin - p_com)
         vb = np.asarray(v_com) + np.cross(wb, xb - np.asarray(pos_com))
         states = p.getJointStates(self.body_id, self.motor_ids, physicsClientId=c)
         tau = np.array([s[3] for s in states])
@@ -412,12 +411,12 @@ class Robot:
         }
 
     def sole_pose(self, pie):
-        """Pose de la planta del pie medida en PyBullet: (posición, cuaternión)."""
+        """Sole pose measured in PyBullet: (position, quaternion)."""
         ls = p.getLinkState(self.body_id, self.foot_link_ids[pie], physicsClientId=self.client)
         return p.multiplyTransforms(ls[4], ls[5], SOLE_OFFSET.tolist(), [0, 0, 0, 1])
 
     def com(self):
-        """Centro de masa total calculado con los datos de PyBullet (para verificar)."""
+        """Total center of mass computed with PyBullet data (for checking)."""
         c = self.client
         m_base = p.getDynamicsInfo(self.body_id, -1, physicsClientId=c)[0]
         x = m_base * np.asarray(p.getBasePositionAndOrientation(self.body_id, physicsClientId=c)[0])
@@ -428,10 +427,10 @@ class Robot:
             m_tot += m
         return x / m_tot
 
-    # --------------------------------------------------------- empujones (Fase 5)
+    # --------------------------------------------------------- pushes (Phase 5)
     def _paso_fisico(self):
         self._aplicar_interpolacion_posicion()
-        # Se mide al inicio del intervalo, que es cuando se aplica la referencia.
+        # Measured at the start of the interval, when the reference is applied.
         estado_inicio = self.get_joints_vel(range(len(self.motor_ids)))
         tiempo_inicio = self.t_fisico
         e = getattr(self, "_empuje", None)
@@ -470,9 +469,9 @@ class Robot:
 
     def cop(self):
         """
-        Centro de presión (CoP) medido con las fuerzas de contacto robot-piso
-        (clase 07, sección 2.1):  p_cop = sum(f_i * p_i) / sum(f_i).
-        Devuelve (cop_xy, fuerza normal total [N]); cop_xy = None si no hay contacto.
+        Center of pressure (CoP) measured with the robot-ground contact forces
+        (class 07, section 2.1):  p_cop = sum(f_i * p_i) / sum(f_i).
+        Returns (cop_xy, total normal force [N]); cop_xy = None without contact.
         """
         pts = p.getContactPoints(
             bodyA=self.body_id, bodyB=self.plane_id, physicsClientId=self.client
@@ -484,7 +483,7 @@ class Robot:
         return (f[:, None] * pos).sum(0) / f.sum(), float(f.sum())
 
     def step_con_cop(self, n=1):
-        """Avanza n pasos y devuelve el CoP promediado (ponderado por fuerza) en ellos."""
+        """Advance n steps and return the CoP averaged over them (weighted by force)."""
         acc, f_acc = np.zeros(2), 0.0
         for _ in range(n):
             self._paso_fisico()
@@ -494,9 +493,9 @@ class Robot:
                 f_acc += f
         return (acc / f_acc if f_acc > 0 else None), f_acc / n
 
-    # --------------------------------------------------------- dibujo
+    # --------------------------------------------------------- drawing
     def dibujar_soporte(self, poligono_xy, com):
-        """Esfera roja en la proyección del CoM y el polígono de soporte en el piso."""
+        """Red sphere at the CoM projection and the support polygon on the ground."""
         p.resetBasePositionAndOrientation(
             self.com_marker_id,
             [float(com[0]), float(com[1]), self.marker_z],
@@ -505,8 +504,8 @@ class Robot:
         )
         if not self.gui:
             return
-        # Redibujar líneas en la ventana de PyBullet es lento: se hace cada 10
-        # llamadas y reutilizando las líneas existentes (replaceItemUniqueId).
+        # Redrawing lines in the PyBullet window is slow: it is done every 10 calls,
+        # reusing the existing lines (replaceItemUniqueId).
         self._n_dibujos = getattr(self, "_n_dibujos", 0) + 1
         if self._n_dibujos % 10 != 1:
             return

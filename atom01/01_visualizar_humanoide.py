@@ -1,14 +1,13 @@
 """
-Visualización del humanoide roboto_origin (atom01) en PyBullet con sliders.
+Atom01 humanoid (roboto_origin) in PyBullet with one slider per joint.
 
-Modos:
-  cinematico (por defecto): base fija (pies a ras del suelo), las articulaciones se fijan
-                            directamente con resetJointState (sin dinámica).
-  dinamico:                 base flotante sobre el suelo, gravedad activa y
-                            control de posición en cada articulación (PD de
-                            PyBullet con los torques máximos del URDF).
+Modes:
+  cinematico (default): fixed base with the feet at ground level, joints are set
+                        directly with resetJointState (no dynamics).
+  dinamico:             floating base on the ground, gravity on and position
+                        control on each joint (PyBullet PD with the URDF torque limits).
 
-Uso (con el entorno conda "pibot"):
+Usage (conda environment "pibot"):
   python 01_visualizar_humanoide.py
   python 01_visualizar_humanoide.py --modo dinamico
 """
@@ -19,20 +18,20 @@ import time
 import pybullet as p
 import pybullet_data
 
-# Rutas relativas a este archivo (funciona sin importar desde dónde se ejecute)
+# Paths relative to this file, so it runs from any folder
 CARPETA = os.path.dirname(os.path.abspath(__file__))
 URDF_PATH = os.path.join(CARPETA, "urdf", "roboto_origin.urdf")
 
-# Con q = 0, la planta de los pies está 0.757 m por debajo de base_link
+# With q = 0 the soles are 0.757 m below base_link
 ALTURA_BASE = 0.76
 DT = 1.0 / 240.0
 
 
 # ---------------------------------------------------------------------------
-# Funciones auxiliares
+# Helper functions
 # ---------------------------------------------------------------------------
 def get_movable_joints(body_id):
-    """Devuelve las articulaciones REVOLUTE/PRISMATIC con sus límites y torque máximo."""
+    """Return the REVOLUTE/PRISMATIC joints with their limits and maximum torque."""
     j_movibles = []
     for j in range(p.getNumJoints(body_id)):
         info = p.getJointInfo(body_id, j)
@@ -48,26 +47,26 @@ def get_movable_joints(body_id):
 
 
 def imprimir_articulaciones(j_movibles):
-    print(f"\nArticulaciones móviles: {len(j_movibles)}")
-    print(f"{'idx':>3}  {'nombre':<26} {'inf':>7} {'sup':>7} {'tau_max':>8}")
+    print(f"\nMovable joints: {len(j_movibles)}")
+    print(f"{'idx':>3}  {'name':<26} {'inf':>7} {'sup':>7} {'tau_max':>8}")
     for j in j_movibles:
         print(f"{j['indice']:>3}  {j['nombre']:<26} {j['inferior']:>7.2f} "
               f"{j['superior']:>7.2f} {j['torque_max']:>8.1f}")
 
 
-# Nombres en español para los sliders (el nombre del URDF va entre corchetes)
+# Slider names (the URDF name goes in brackets)
 ETIQUETAS = {
-    "thigh_yaw": "cadera yaw", "thigh_roll": "cadera roll", "thigh_pitch": "cadera pitch",
-    "knee": "rodilla", "ankle_pitch": "tobillo pitch", "ankle_roll": "tobillo roll",
-    "arm_pitch": "hombro pitch", "arm_roll": "hombro roll", "arm_yaw": "brazo yaw",
-    "elbow_pitch": "codo", "elbow_yaw": "antebrazo yaw",
+    "thigh_yaw": "hip yaw", "thigh_roll": "hip roll", "thigh_pitch": "hip pitch",
+    "knee": "knee", "ankle_pitch": "ankle pitch", "ankle_roll": "ankle roll",
+    "arm_pitch": "shoulder pitch", "arm_roll": "shoulder roll", "arm_yaw": "arm yaw",
+    "elbow_pitch": "elbow", "elbow_yaw": "forearm yaw",
 }
 
 
 def etiqueta(nombre):
     if nombre == "torso_joint":
-        return "cintura yaw [torso_joint]"
-    lado = "IZQ" if nombre.startswith("left") else "DER"
+        return "waist yaw [torso_joint]"
+    lado = "LEFT" if nombre.startswith("left") else "RIGHT"
     for clave, texto in ETIQUETAS.items():
         if clave in nombre:
             return f"{lado} {texto} [{nombre}]"
@@ -75,7 +74,7 @@ def etiqueta(nombre):
 
 
 def make_joint_sliders(j_movibles):
-    """Crea un slider por articulación, con valor inicial 0 (recortado a los límites)."""
+    """Create one slider per joint, starting at 0 (clipped to the limits)."""
     slider_ids = {}
     for j in j_movibles:
         q0 = min(max(0.0, j["inferior"]), j["superior"])
@@ -89,13 +88,13 @@ def read_slider_positions(slider_ids):
 
 
 def apply_joint_positions_kinematic(body_id, qdict):
-    """Fija las posiciones articulares directamente (sin dinámica)."""
+    """Set the joint positions directly (no dynamics)."""
     for jidx, q in qdict.items():
         p.resetJointState(body_id, jidx, q, targetVelocity=0.0)
 
 
 def apply_joint_positions_dynamic(body_id, qdict, torques_max):
-    """Envía referencias de posición al controlador PD interno de PyBullet."""
+    """Send position references to PyBullet's internal PD controller."""
     indices = list(qdict.keys())
     p.setJointMotorControlArray(
         body_id, indices, p.POSITION_CONTROL,
@@ -105,7 +104,7 @@ def apply_joint_positions_dynamic(body_id, qdict, torques_max):
 
 
 def set_base_link_pose(body_id, pos, orn):
-    """Coloca base_link en (pos, orn) compensando el marco inercial de PyBullet."""
+    """Place base_link at (pos, orn), compensating PyBullet's inertial frame."""
     pos_loc, orn_loc = p.getDynamicsInfo(body_id, -1)[3:5]
     pos_com, orn_com = p.multiplyTransforms(pos, orn, pos_loc, orn_loc)
     p.resetBasePositionAndOrientation(body_id, pos_com, orn_com)
@@ -119,7 +118,7 @@ def reiniciar_robot(body_id, j_movibles):
 
 
 # ---------------------------------------------------------------------------
-# Programa principal
+# Main program
 # ---------------------------------------------------------------------------
 def main():
     parser = argparse.ArgumentParser(description=__doc__,
@@ -129,8 +128,8 @@ def main():
     base_fija = args.modo == "cinematico"
 
     p.connect(p.GUI)
-    p.configureDebugVisualizer(p.COV_ENABLE_GUI, 1)  # panel "Params" (derecha) con sliders
-    # Ocultar las 3 vistas previas de la izquierda (RGB, Depth, Segmentation Mask)
+    p.configureDebugVisualizer(p.COV_ENABLE_GUI, 1)  # "Params" panel (right) with sliders
+    # Hide the 3 previews on the left (RGB, Depth, Segmentation Mask)
     p.configureDebugVisualizer(p.COV_ENABLE_RGB_BUFFER_PREVIEW, 0)
     p.configureDebugVisualizer(p.COV_ENABLE_DEPTH_BUFFER_PREVIEW, 0)
     p.configureDebugVisualizer(p.COV_ENABLE_SEGMENTATION_MARK_PREVIEW, 0)
@@ -139,8 +138,8 @@ def main():
     p.setTimeStep(DT)
 
     p.loadURDF("plane.urdf")
-    # En ambos modos los pies empiezan apoyados en el suelo. En modo cinemático la
-    # base está fija en esa altura (no cae, aunque doble las rodillas).
+    # In both modes the feet start on the ground. In kinematic mode the base is
+    # fixed at that height (it does not fall, even if the knees bend).
     robot = p.loadURDF(
         URDF_PATH,
         [0, 0, ALTURA_BASE],
@@ -155,13 +154,13 @@ def main():
     torques_max = {j["indice"]: j["torque_max"] for j in j_movibles}
 
     slider_ids = make_joint_sliders(j_movibles)
-    boton_reset = p.addUserDebugParameter("REINICIAR", 1, 0, 0)  # botón (min > max)
+    boton_reset = p.addUserDebugParameter("RESET", 1, 0, 0)  # button (min > max)
     clicks_reset = p.readUserDebugParameter(boton_reset)
 
-    print(f"\nModo: {args.modo}. Mueve los sliders del panel. Cierra la ventana para salir.")
+    print(f"\nMode: {args.modo}. Move the sliders in the panel. Close the window to exit.")
     try:
         while p.isConnected():
-            # Botón de reinicio: su valor aumenta en 1 con cada clic
+            # Reset button: its value goes up by 1 with each click
             clicks = p.readUserDebugParameter(boton_reset)
             if clicks != clicks_reset:
                 clicks_reset = clicks
@@ -176,7 +175,7 @@ def main():
                 p.stepSimulation()
                 time.sleep(DT)
     except p.error:
-        pass  # la ventana se cerró
+        pass  # the window was closed
     finally:
         if p.isConnected():
             p.disconnect()

@@ -1,34 +1,35 @@
 """
-Fase 5 (H1-2): tomar una caja, girar, caminar con ella y dejarla en otra mesa.
+Phase 5 (H1-2): pick up a box, turn, walk with it and put it on another table.
 
-La caja (3 kg) llega a la mesa A, frente al robot. La mesa B está a ~1 m, a la
-derecha del robot. El robot:
-  1) toma la caja de pie (agarre por fricción, como la Fase 3: 04_agarrar_caja.py),
-  2) gira -90° en el sitio con pasos (sin torcer la cintura: ../caminata/05_caminata_lip_mpc.py --giro),
-  3) camina ~1 m hacia la mesa B con la caja (LIP + MPC, Fase 4),
-  4) baja la caja sobre la mesa B, la suelta y retira las manos.
+The box (3 kg) is on table A, in front of the robot. Table B is ~1 m away, to its right.
+The robot:
+  1) picks up the box while standing (friction grasp, as in Phase 3: 04_agarrar_caja.py),
+  2) turns -90° in place with steps, without twisting the waist
+     (../caminata/05_caminata_lip_mpc.py --giro),
+  3) walks ~1 m to table B with the box (LIP + MPC, Phase 4),
+  4) lowers the box onto table B, releases it and moves the hands away.
 
-Todo con un solo controlador (clase 06, HQP sobre el modelo de referencia de Pinocchio):
-  de pie   : Apoyo (6D x 2) > CoM > Palmas (posición) > Palmas (orientación) > Pelvis > Postura
-  caminando: Apoyo > CoM (xyz, del LIP) > Pie libre > Palmas > Palmas (ori.) > Pelvis
-             > Ori. pie > Postura
-Diferencias con el agarre de pie y la caminata sin carga:
-  - Marco de transporte: mientras camina, la caja va fija respecto del CoM planificado
-    por el MPC y del yaw de la pelvis:  c_caja = [CoM_LIP_xy + Rz(psi) d, z_transporte],
-    con su velocidad (dCoM_LIP + w x Rz d) como prealimentación. La caja se balancea con
-    el cuerpo (el CoM se mueve ±12 cm de lado) y los brazos no tienen que compensarlo.
-  - La masa de la caja está en el modelo (Pin.poner_carga): el LIP y el CoM son de
-    robot + caja.
-  - Sin la tarea de momento angular de la Fase 4: los brazos están ocupados con la caja
-    (la Fase 4 también camina sin ella).
-  - Pisadas: giro (pares de pasos alrededor del CoM) seguido de pasos rectos en la nueva
-    dirección, en un solo plan del MPC (pisadas absolutas {"pos", "R"}).
+All with one controller (class 06, HQP on the Pinocchio reference model):
+  standing: Support (6D x 2) > CoM > Palms (position) > Palms (orientation) > Pelvis > Posture
+  walking : Support > CoM (xyz, from the LIP) > Swing foot > Palms > Palms (ori.) > Pelvis
+            > Foot ori. > Posture
+Differences with the standing grasp and the walk without load:
+  - Transport frame: while walking, the box is fixed relative to the CoM planned by the MPC
+    and to the pelvis yaw:  c_box = [CoM_LIP_xy + Rz(psi) d, z_transport], with its velocity
+    (dCoM_LIP + w x Rz d) as feedforward. The box sways with the body (the CoM moves ±12 cm
+    sideways) and the arms do not have to compensate it.
+  - The box mass is in the model (Pin.poner_carga): the LIP and the CoM are those of
+    robot + box.
+  - Without the angular momentum task of Phase 4: the arms are busy with the box (Phase 4
+    also walks without it).
+  - Footsteps: turn (pairs of steps around the CoM) followed by straight steps in the new
+    direction, in a single MPC plan (absolute footsteps {"pos", "R"}).
 
-Uso (entorno pibot, desde esta carpeta):
+Usage (pibot environment, from this folder):
   python 06_transporte_caja.py
   python 06_transporte_caja.py --sin-gui
   python 06_transporte_caja.py --masa 5 --sufijo _5kg
-  python 06_transporte_caja.py --giro 90           # mesa B a la izquierda
+  python 06_transporte_caja.py --giro 90           # table B on the left
 """
 
 import argparse
@@ -60,36 +61,36 @@ CONTROL_DT = 0.01
 N_SUBSTEPS = int(round(CONTROL_DT / SIM_DT))
 G = 9.81
 
-# Ganancias de las tareas del HQP
+# HQP task gains
 K_APOYO, K_COM, K_PALMAS, K_ORI = 5.0, 10.0, 5.0, 3.0
 K_LIBRE, K_ORI_PIE, K_PELVIS, K_POSTURA = 10.0, 5.0, 4.0, 1.5
-DQ_CINTURA = 0.5  # rapidez máxima de la cintura con la caja [rad/s]
-K_BRAZOS = 10.0  # cintura y brazos bloqueados mientras camina con la caja
+DQ_CINTURA = 0.5  # maximum waist speed with the box [rad/s]
+K_BRAZOS = 10.0  # waist and arms locked while walking with the box
 
-# Estación A (recogida): igual que la Fase 3
-X_CAJA = 0.38  # centro de la caja respecto del eje del robot al tomarla [m]
-BORDE_A = 0.26  # borde de la mesa A
+# Station A (pickup): same as Phase 3
+X_CAJA = 0.38  # box center relative to the robot axis when picking it up [m]
+BORDE_A = 0.26  # edge of table A
 ALTURA_A = 1.00
-HOLGURA = 0.05  # palmas a 5 cm de la caja antes de apretar
-APRIETE = 0.003  # la referencia de cada palma entra 3 mm en la caja
-APRIETE_N = 3.0  # fuerza de apriete por palma = 3 N_min (caminando, 2 N_min no basta)
-ELEVACION = 0.04  # la caja se levanta 4 cm sobre la mesa A
-RAMPA_CARGA = 0.4  # fracción de la fase en que la masa entra/sale del modelo
-# Estación B (entrega), al final de la caminata
+HOLGURA = 0.05  # palms at 5 cm from the box before gripping
+APRIETE = 0.003  # the reference of each palm goes 3 mm into the box
+APRIETE_N = 3.0  # grip force per palm = 3 N_min (while walking, 2 N_min is not enough)
+ELEVACION = 0.04  # the box is lifted 4 cm above table A
+RAMPA_CARGA = 0.4  # fraction of the phase in which the mass enters/leaves the model
+# Station B (delivery), at the end of the walk
 ALTURA_B = 1.00
-BORDE_B = 0.26  # borde de la mesa B respecto del eje del robot al llegar (= A)
-# Guardia para retirar las manos (Fase 3): manos altas y cerca del pecho
+BORDE_B = 0.26  # edge of table B relative to the robot axis on arrival (= A)
+# Guard pose to move the hands away (Phase 3): hands high and near the chest
 R_GUARDIA, Z_GUARDIA, INCL_GUARDIA, MEDIO_ANCHO_GUARDIA = 0.18, 1.28, -1.2, 0.13
 
-# Caminata (Fase 4)
-GIRO, GIRO_PASO = -90.0, 22.5  # giro en el sitio [°] y giro por par de pasos [°]
-N_PASOS, LARGO_PASO = 9, 0.12  # pasos rectos después del giro (el último junta los pies)
-# Centro del giro atrás del CoM: girando sobre el CoM (a 26 cm del borde de la mesa A) el
-# costado de la pelvis (ancha) choca con la tabla a -70°. Con el centro atrás, el robot se
-# aleja de la mesa A mientras gira.
+# Walking (Phase 4)
+GIRO, GIRO_PASO = -90.0, 22.5  # turn in place [°] and turn per pair of steps [°]
+N_PASOS, LARGO_PASO = 9, 0.12  # straight steps after the turn (the last one brings the feet together)
+# Turn center behind the CoM: turning about the CoM (26 cm from the edge of table A), the
+# side of the (wide) pelvis hits the board at -70°. With the center further back, the robot
+# moves away from table A while it turns.
 CENTRO_ATRAS = 0.0
-ESTRECHAR = 0.0  # opción: juntar los pies en los pasos atrás (probado: empeora)
-N_ATRAS, LARGO_ATRAS = 3, 0.10  # antes de girar: 3 pasos atrás (el robot retrocede 20 cm)
+ESTRECHAR = 0.0  # option: bring the feet closer in the backward steps (tested: worse)
+N_ATRAS, LARGO_ATRAS = 3, 0.10  # before turning: 3 steps back (the robot moves back 20 cm)
 ALTURA_PASO = 0.05
 T_INICIO, T_SS, T_DS, T_FINAL = 1.0, 1.0, 0.4, 2.0
 BAJADA_COM = 0.09
@@ -100,26 +101,26 @@ BETA = 0.2
 ZMP_ADENTRO = 0.015
 
 TAREAS = (
-    "Apoyo",
-    "Brazos",
+    "Support",
+    "Arms",
     "CoM",
-    "Pie libre",
-    "Palmas",
-    "Ori. palmas",
+    "Swing foot",
+    "Palms",
+    "Palm ori.",
     "Pelvis",
-    "Ori. pie",
-    "Mom. angular",
-    "Postura",
+    "Foot ori.",
+    "Ang. momentum",
+    "Posture",
 )
 FASES_SIN_CAJA = ("inicio", "acercar", "retirar", "volver", "final")
-NOMBRE_PIE = {"L": "izq.", "R": "der."}
+NOMBRE_PIE = {"L": "left", "R": "right"}
 COLOR_PIE = {"L": [0.55, 0.1, 0.7], "R": [0.0, 0.65, 0.8]}
 MORADO, VIOLETA = [0.45, 0.0, 0.55], [0.6, 0.3, 0.9]
 CARPETA_RES = os.path.join(CARPETA_PROYECTO, "resultados")
 
 
 # ============================================================================
-# Utilidades
+# Utilities
 # ============================================================================
 def rz(yaw):
     c, s = np.cos(yaw), np.sin(yaw)
@@ -149,19 +150,19 @@ def angulo_medio(a, b):
 
 
 def mundo(O, psi, v):
-    """Punto v = (x, y, z) del marco local (origen O en el piso, yaw psi) al mundo."""
+    """Point v = (x, y, z) from the local frame (origin O on the ground, yaw psi) to the world."""
     v = np.asarray(v, float)
     return np.r_[np.asarray(O)[:2] + rz(psi)[:2, :2] @ v[:2], v[2]]
 
 
 def palmas_de_caja(c, yaw, medio_ancho, incl=0.0):
-    """Palmas a cada lado de una caja de centro c y orientación yaw (Fase 3)."""
+    """Palms on each side of a box with center c and orientation yaw (Phase 3)."""
     R = rz(yaw)
     return ({"L": c + R @ [0, medio_ancho, 0], "R": c + R @ [0, -medio_ancho, 0]}, R @ ry(incl))
 
 
 def lista_giro(pies0, giro, delta, centro):
-    """Giro en el sitio: pares de pisadas que rotan los pies alrededor de `centro`."""
+    """Turn in place: pairs of footsteps that rotate the feet around `centro`."""
     c = 0.5 * (np.asarray(pies0["L"][0]) + np.asarray(pies0["R"][0]))
     c[:2] = np.asarray(centro)[:2]
     n = int(np.ceil(abs(giro) / delta - 1e-9))
@@ -179,23 +180,23 @@ def pisadas_ciclo(
     pies0, centro, giro, delta, n_rectos, largo, n_atras=0, largo_atras=0.0, estrechar=0.0
 ):
     """
-    n_atras pasos hacia atrás (el último junta los pies: aleja el robot de la mesa A), giro
-    en el sitio alrededor de `centro` (desplazado lo mismo hacia atrás) y luego n_rectos
-    pasos en la nueva dirección (el último junta).
-    estrechar: en los pasos hacia atrás cada pie se acerca eso al otro (en y). El H1-2 está
-    de pie con los pies a 33 cm: caminando con la caja el CoM se balancea ±15 cm y el
-    tobillo roll (±15°) de la pierna de apoyo llega a su límite. Más juntos, menos balanceo.
+    n_atras steps back (the last one brings the feet together: it moves the robot away from
+    table A), turn in place around `centro` (moved back by the same distance) and then n_rectos
+    steps in the new direction (the last one brings the feet together).
+    estrechar: in the backward steps each foot moves this much towards the other (in y). The
+    H1-2 stands with the feet 33 cm apart: walking with the box the CoM sways ±15 cm and the
+    ankle roll (±15°) of the stance leg reaches its limit. Closer feet, less sway.
     """
     pies = {f: (np.asarray(pies0[f][0], float), np.asarray(pies0[f][1], float)) for f in "LR"}
     pasos = []
-    atras = -np.asarray(pies0["L"][1])[:, 0]  # -x del robot
-    lateral = np.asarray(pies0["L"][1])[:, 1]  # +y del robot
+    atras = -np.asarray(pies0["L"][1])[:, 0]  # -x of the robot
+    lateral = np.asarray(pies0["L"][1])[:, 1]  # +y of the robot
     adentro = (
         {"L": -estrechar * lateral, "R": estrechar * lateral}
         if n_atras
         else {"L": 0.0 * lateral, "R": 0.0 * lateral}
     )
-    primero_giro = "L" if giro > 0 else "R"  # el último paso atrás es con el otro pie
+    primero_giro = "L" if giro > 0 else "R"  # the last step back is with the other foot
     otro = "R" if primero_giro == "L" else "L"
     for k in range(1, n_atras + 1):
         f = otro if (n_atras - k) % 2 == 0 else primero_giro
@@ -204,7 +205,7 @@ def pisadas_ciclo(
     retro = (max(n_atras - 1, 1) * largo_atras if n_atras else 0.0) * atras
     if n_atras:
         pies = {f: (pies[f][0] + retro + adentro[f], pies[f][1]) for f in "LR"}
-        if n_atras == 1:  # un solo paso atrás: el otro pie lo alcanza
+        if n_atras == 1:  # a single step back: the other foot catches up
             pasos.append((primero_giro, {"pos": pies[primero_giro][0], "R": pies[primero_giro][1]}))
     centro = np.asarray(centro, float) + retro
     pasos += lista_giro(pies, giro, delta, centro) if giro else []
@@ -222,7 +223,7 @@ def pisadas_ciclo(
 
 
 def simular(robot, brazos, n):
-    """n pasos de física (el PD de los brazos en cada uno). CoP y fuerza en cada pie."""
+    """n physics steps (arm PD at each one). CoP and force on each foot."""
     ids = {lid: pie for pie, lid in robot.foot_link_ids.items()}
     acc, f_acc, f_pie = np.zeros(2), 0.0, {"L": 0.0, "R": 0.0}
     for _ in range(n):
@@ -253,7 +254,7 @@ def esquinas_mesa(origen, borde, yaw):
 
 
 # ============================================================================
-# Programa principal
+# Main program
 # ============================================================================
 def main():
     ap = argparse.ArgumentParser()
@@ -262,39 +263,39 @@ def main():
         "--servo",
         choices=("interpolado", "retenido", "coordinado"),
         default="coordinado",
-        help="coordinado (predeterminado): posición y referencias PD en torque; retenido: comparación anterior; interpolado: solo posición",
+        help="coordinado (default): position and PD references in torque; retenido: earlier comparison; interpolado: position only",
     )
     ap.add_argument("--masa", type=float, default=almacen.MASA_CAJA)
-    ap.add_argument("--apriete", type=float, default=APRIETE_N, help="fuerza por palma / N_min")
-    ap.add_argument("--giro", type=float, default=GIRO, help="giro en el sitio [°]")
+    ap.add_argument("--apriete", type=float, default=APRIETE_N, help="force per palm / N_min")
+    ap.add_argument("--giro", type=float, default=GIRO, help="turn in place [°]")
     ap.add_argument("--giro-paso", type=float, default=GIRO_PASO)
     ap.add_argument(
         "--centro-atras",
         type=float,
         default=CENTRO_ATRAS,
-        help="centro del giro detrás del CoM inicial [m]",
+        help="center of the turn behind the initial CoM [m]",
     )
-    ap.add_argument("--atras", type=int, default=N_ATRAS, help="pasos hacia atrás")
+    ap.add_argument("--atras", type=int, default=N_ATRAS, help="steps back")
     ap.add_argument("--largo-atras", type=float, default=LARGO_ATRAS)
     ap.add_argument(
         "--estrechar",
         type=float,
         default=ESTRECHAR,
-        help="cada pie se acerca eso al otro en los pasos hacia atrás [m]",
+        help="how much each foot moves towards the other in the backward steps [m]",
     )
-    ap.add_argument("--pasos", type=int, default=N_PASOS, help="pasos rectos después del giro")
+    ap.add_argument("--pasos", type=int, default=N_PASOS, help="straight steps after the turn")
     ap.add_argument("--largo", type=float, default=LARGO_PASO)
     ap.add_argument("--tss", type=float, default=T_SS)
     ap.add_argument("--tds", type=float, default=T_DS)
     ap.add_argument("--borde-b", type=float, default=BORDE_B)
     ap.add_argument(
-        "--bajada", type=float, default=BAJADA_COM, help="cuánto baja la pelvis para caminar [m]"
+        "--bajada", type=float, default=BAJADA_COM, help="how far the pelvis goes down to walk [m]"
     )
     ap.add_argument(
         "--peso-momento",
         type=float,
         default=0.3,
-        help="peso del momento angular (0 = sin la tarea)",
+        help="weight of the angular momentum (0 = without the task)",
     )
     ap.add_argument("--dq-cintura", type=float, default=DQ_CINTURA)
     ap.add_argument("--zmp-adentro", type=float, default=ZMP_ADENTRO)
@@ -307,7 +308,7 @@ def main():
     libre, apretado = b_caja / 2 + HOLGURA, b_caja / 2 - APRIETE
     z_transporte = ALTURA_A + c_caja / 2 + ELEVACION
 
-    # ------------------------------------------------------------ escena y robot
+    # ------------------------------------------------------------ scene and robot
     robot = Robot(gui=gui, sim_dt=SIM_DT, kp_tobillo=0.3)
     NOMBRES_MOTOR[:] = robot.motor_names
     c = robot.client
@@ -316,8 +317,8 @@ def main():
     medido = Pin(robot.motor_names)
     qa0 = postura_nominal(robot.motor_names)
     ids_mano = {lado: [robot.link_ids[n] for n in GRIP_LINKS[lado]] for lado in "LR"}
-    # Preservar materiales de muñecas y antebrazos del modelo original.
-    # El codo conserva su material, pero no se cuenta como contacto de palma.
+    # The materials of wrists and forearms of the original model are kept.
+    # The elbow keeps its material, but it does not count as palm contact.
     ids_material = sum(ids_mano.values(), []) + [
         robot.link_ids[f"{lado}_elbow_link"] for lado in ("left", "right")
     ]
@@ -329,8 +330,8 @@ def main():
         c,
         activo=gui,
         leyenda=(
-            "Rojo: CoM (robot + caja)   Verde: CoM deseado   Morado: ZMP del MPC   "
-            "Amarillo: CoP   Naranja: estela de la caja   Tecla F: camara fija / sigue al robot"
+            "Red: CoM (robot + box)   Green: desired CoM   Purple: MPC ZMP   "
+            "Yellow: CoP   Orange: box trail   F key: fixed camera / follow the robot"
         ),
     )
 
@@ -352,7 +353,7 @@ def main():
     pelvis0_z = modelo.q[2]
     yaw_pies0 = angulo_medio(yaw_de(pies0["L"][1]), yaw_de(pies0["R"][1]))
 
-    # Plan de pisadas: giro + pasos rectos. La mesa B se pone al final del plan.
+    # Footstep plan: turn + straight steps. Table B is placed at the end of the plan.
     giro = np.deg2rad(args.giro)
     centro_giro = com0 - [args.centro_atras, 0.0, 0.0]
     pasos, pies_fin = pisadas_ciclo(
@@ -386,16 +387,16 @@ def main():
     c_rec = np.r_[medio0[:2] + [X_CAJA, 0.0], ALTURA_A + c_caja / 2]
     caja = almacen.crear_caja(c, c_rec + [0, 0, 0.002], 0.0, dims, args.masa)
     robot.observar_objeto(caja, ids_mano)
-    # destino nominal: la caja queda respecto de los pies como estaba en la mesa A
+    # nominal target: the box is placed relative to the feet as it was on table A
     c_meta = np.r_[
         medio_fin[:2] + rz(giro)[:2, :2] @ (c_rec[:2] - medio0[:2]), ALTURA_B + c_caja / 2
     ]
     n_giro = len(lista_giro(pies0, giro, np.deg2rad(args.giro_paso), centro_giro)) if giro else 0
     print(
-        f"Plan: {args.atras} pasos atrás ({100*max(args.atras-1,1)*args.largo_atras*(args.atras>0):.0f}"
-        f" cm) + giro de {args.giro:.0f}° ({n_giro} pasos)"
-        f" + {args.pasos} pasos de {100*args.largo:.0f} cm  ->  mesa B a "
-        f"{np.linalg.norm(medio_fin[:2] - medio0[:2]):.2f} m;  duración de la caminata "
+        f"Plan: {args.atras} steps back ({100*max(args.atras-1,1)*args.largo_atras*(args.atras>0):.0f}"
+        f" cm) + turn of {args.giro:.0f}° ({n_giro} steps)"
+        f" + {args.pasos} steps of {100*args.largo:.0f} cm  ->  table B at "
+        f"{np.linalg.norm(medio_fin[:2] - medio0[:2]):.2f} m;  walking time "
         f"{plan.duracion:.1f} s"
     )
     if gui:
@@ -403,7 +404,7 @@ def main():
 
     brazos = ControlBrazos(robot)
     ip = brazos.idx_pos
-    for _ in range(int(0.3 / CONTROL_DT)):  # la caja se asienta en la mesa
+    for _ in range(int(0.3 / CONTROL_DT)):  # the box settles on the table
         st = robot.get_state()
         medido.update(st["xb"], st["quat_b"], st["qa"])
         brazos.referencia(qa0, np.zeros(len(qa0)), brazos.feedforward(medido, 0.0)[0])
@@ -413,62 +414,61 @@ def main():
     n_min = args.masa * G / (2 * mu)
     n_apriete = args.apriete * n_min
     print(
-        f"Caja {args.masa:.1f} kg: N_min = m g / (2 mu) = {n_min:.1f} N por palma; "
-        f"se aprieta con {n_apriete:.1f} N"
+        f"Box {args.masa:.1f} kg: N_min = m g / (2 mu) = {n_min:.1f} N per palm; "
+        f"grip force {n_apriete:.1f} N"
     )
 
-    # ------------------------------------------------------------ tareas
-    t_apoyo = Task("Apoyo", "soporte", K_APOYO).set_support(["L", "R"], pies0)
+    # ------------------------------------------------------------ tasks
+    t_apoyo = Task("Support", "soporte", K_APOYO).set_support(["L", "R"], pies0)
     t_com_xy = Task("CoM", "com", K_COM, ejes="xy").set_reference(com0[:2])
     t_com_xyz = Task("CoM", "com", K_COM, ejes="xyz").set_reference(com0)
     marcos = [PALM_FRAMES["L"], PALM_FRAMES["R"]]
-    t_palmas = Task("Palmas", "posiciones", K_PALMAS, frames=marcos)
+    t_palmas = Task("Palms", "posiciones", K_PALMAS, frames=marcos)
     t_palmas.set_reference(np.r_[palmas0["L"], palmas0["R"]])
-    t_ori = Task("Ori. palmas", "orientaciones", K_ORI, frames=marcos)
+    t_ori = Task("Palm ori.", "orientaciones", K_ORI, frames=marcos)
     t_ori.set_reference([R_palmas0["L"], R_palmas0["R"]])
     t_pelvis = Task("Pelvis", "orientacion", K_PELVIS, frame=BASE_FRAME).set_reference(R_pelvis0)
-    t_libre = Task("Pie libre", "posicion", K_LIBRE, frame=SOLE_FRAMES["R"])
-    t_ori_pie = Task("Ori. pie", "orientacion", K_ORI_PIE, frame=SOLE_FRAMES["R"])
-    t_post = Task("Postura", "postura", K_POSTURA).set_reference(qa0)
+    t_libre = Task("Swing foot", "posicion", K_LIBRE, frame=SOLE_FRAMES["R"])
+    t_ori_pie = Task("Foot ori.", "orientacion", K_ORI_PIE, frame=SOLE_FRAMES["R"])
+    t_post = Task("Posture", "postura", K_POSTURA).set_reference(qa0)
     sup = [
         k
         for k, n in enumerate(robot.motor_names)
         if any(x in n for x in ("shoulder", "elbow", "wrist"))
     ]
     i_torso = [k for k, n in enumerate(robot.motor_names) if "torso" in n]
-    t_brazos = Task("Brazos", "postura", K_BRAZOS, articulaciones=sup)
-    # momento angular centroidal L -> 0 con la cintura (Fase 4: brazos y cintura); los
-    # brazos están ocupados con la caja, la cintura gira el torso (+ brazos + caja)
+    t_brazos = Task("Arms", "postura", K_BRAZOS, articulaciones=sup)
+    # centroidal angular momentum L -> 0 with the waist (Phase 4: arms and waist); the arms
+    # are busy with the box, the waist turns the torso (+ arms + box)
     t_mom = Task(
-        "Mom. angular", "momento", K_POSTURA, peso=args.peso_momento, articulaciones=i_torso
+        "Ang. momentum", "momento", K_POSTURA, peso=args.peso_momento, articulaciones=i_torso
     )
     ctrl = Controlador(modelo.nv, dt=CONTROL_DT)
     robot.controlador_hqp = ctrl
-    # Cintura lenta: cuando una pierna llega a un límite (tobillo roll ±15°), las tareas de
-    # más prioridad (CoM, pelvis) usaban la cintura a 4 rad/s -> el torso con los brazos y
-    # la caja giraba 40° en 0.2 s, el pie de apoyo resbalaba en yaw y la caja salía volando.
+    # Slow waist: when a leg reached a limit (ankle roll ±15°), the higher priority tasks (CoM,
+    # pelvis) used the waist at 4 rad/s -> the torso with the arms and the box turned 40° in
+    # 0.2 s, the stance foot slipped in yaw and the box was thrown away.
     dq_max = np.minimum(robot.dq_max, 4.0)
     dq_max[[k for k, n in enumerate(robot.motor_names) if "torso" in n]] = args.dq_cintura
     ctrl.add_limits(robot.q_min, robot.q_max, dq_max=dq_max)
 
     def pila(com_xyz, pie_libre=False, palmas=False):
         """
-        De pie (CoM xy): Apoyo > CoM > Palmas > Ori. palmas > Pelvis > Postura (Fase 3).
-        Llevando la caja (CoM xyz: preparar, caminar, dejar):
-            Apoyo > Brazos (cintura + brazos bloqueados) > CoM > Pie libre > Pelvis
-            > Ori. pie > Postura
-        Por qué los brazos bloqueados y no las tareas de palmas: con un pie de apoyo, las
-        tareas Apoyo + CoM + Pie libre + Pelvis + Ori. pie (18 filas) consumen las piernas
-        y la base, y la solución de norma mínima del CoM también mueve los brazos. Las
-        palmas (12 filas) quedan peleando por lo que sobra: su error crece paso a paso y
-        al empezar un apoyo simple salta, los brazos se sacuden y la caja resbala. Con
-        cintura y brazos fijos en la postura con la que se levantó la caja, la parte de
-        arriba es un cuerpo rígido (robot + caja): la caja sigue a la pelvis (posición y
-        yaw) y el CoM se controla solo con las piernas.
+        Standing (CoM xy): Support > CoM > Palms > Palm ori. > Pelvis > Posture (Phase 3).
+        Carrying the box (CoM xyz: prepare, walk, put down):
+            Support > Arms (waist + arms locked) > CoM > Swing foot > Pelvis
+            > Foot ori. > Posture
+        Why locked arms and not the palm tasks: on one stance foot, the tasks Support + CoM +
+        Swing foot + Pelvis + Foot ori. (18 rows) use up the legs and the base, and the
+        minimum-norm solution of the CoM also moves the arms. The palms (12 rows) get what is
+        left: their error grows step after step and jumps when a single support starts, the arms
+        shake and the box slips. With waist and arms fixed in the posture used to lift the box,
+        the upper part is a rigid body (robot + box): the box follows the pelvis (position and
+        yaw) and the CoM is controlled only with the legs.
         """
         if not com_xyz:
             ctrl.tasks = [t_apoyo, t_com_xy, t_palmas, t_ori, t_pelvis, t_post]
-        elif palmas:  # soltar: la altura del CoM queda fija y las palmas se abren
+        elif palmas:  # release: the CoM height stays fixed and the palms open
             ctrl.tasks = [t_apoyo, t_com_xyz, t_palmas, t_ori, t_pelvis, t_post]
         else:
             ctrl.tasks = (
@@ -480,10 +480,10 @@ def main():
                 + [t_post]
             )
 
-    # ------------------------------------------------------------ etapas
-    # Cada etapa de pie da ref(s) -> dict(caja=centro deseado o None, psi=yaw de la caja,
-    # palmas=(P, R) o None, com=xy o xyz). La de caminar se resuelve aparte (LIP + MPC).
-    ctx = {}  # valores que se conocen al llegar a cada etapa
+    # ------------------------------------------------------------ stages
+    # Each standing stage gives ref(s) -> dict(caja=desired center or None, psi=box yaw,
+    # palmas=(P, R) or None, com=xy or xyz). The walking stage is solved apart (LIP + MPC).
+    ctx = {}  # values known when each stage starts
 
     def ref_fija(s):
         return dict(palmas=(palmas0, R_palmas0), com=com0[:2])
@@ -507,32 +507,32 @@ def main():
         c_arriba = np.r_[c_rec[:2], z_transporte]
         return dict(caja=(1 - suave(s)) * c_rec + suave(s) * c_arriba, psi=0.0, com=com0[:2])
 
-    d_caja = np.r_[c_rec[:2] - com0[:2]]  # caja respecto del CoM (marco del robot)
+    d_caja = np.r_[c_rec[:2] - com0[:2]]  # box relative to the CoM (robot frame)
 
-    # Altura de la caja: sube y baja con el CoM (dz). Al pasar a la pila de caminar el CoM z
-    # queda fijado por la tarea CoM (las piernas ya no ayudan a las palmas): si la pelvis se
-    # endereza 7 cm y la caja se queda a la misma altura, los brazos tienen que bajar, la
-    # muñeca (pitch ±26°) llega a su límite en 0.2 s y la caja resbala. Con la caja fija
-    # respecto del CoM, los brazos conservan la postura que tenían al levantarla.
+    # Box height: it goes up and down with the CoM (dz). In the walking stack the CoM z is
+    # fixed by the CoM task (the legs no longer help the palms): if the pelvis rises 7 cm and
+    # the box stays at the same height, the arms must go down, the wrist (pitch ±26°) reaches
+    # its limit in 0.2 s and the box slips. With the box fixed relative to the CoM, the arms
+    # keep the posture they had when lifting it.
     alt = {"dz": 0.0}
 
     def caja_transporte(com_xy, psi):
         return np.r_[com_xy[:2] + rz(psi)[:2, :2] @ d_caja, z_transporte + alt["dz"]]
 
     def ref_preparar(s):
-        # Altura: la pelvis baja a la altura de la Fase 4 (pelvis inicial - BAJADA_COM). Con
-        # los brazos adelante y la caja, "CoM 5 cm abajo" dejaba la pelvis 4 cm más baja,
-        # rodillas 8° más flexionadas y el tobillo roll de la pierna libre en su límite
-        # (±15°) al balancearse de lado: el pie libre se inclinaba y la punta tocaba el piso.
+        # Height: the pelvis goes down to the Phase 4 height (initial pelvis - BAJADA_COM). With
+        # the arms forward and the box, "CoM 5 cm down" left the pelvis 4 cm lower, the knees 8°
+        # more bent and the ankle roll of the swing leg at its limit (±15°) during the lateral
+        # sway: the swing foot tilted and its toe touched the ground.
         z_obj = ctx["com_ini"][2] + (pelvis0_z - args.bajada) - ctx["pelvis_ini"]
         com, dcom = interpolate_vec(ctx["com_ini"], np.r_[com0[:2], z_obj], s, ctx["T"])
         alt["dz"] = com[2] - ctx["com_ini"][2]
         return dict(caja=caja_transporte(com, 0.0), psi=0.0, com=com, dcom=dcom)
 
     def ref_dejar(s):
-        # Dejar la caja agachándose con los brazos bloqueados: las piernas bajan el CoM hasta
-        # que la caja toca la mesa B (más simple y robusto que volver a las tareas de palmas:
-        # al enderezarse con la caja adelante el tobillo pitch saturaba y el robot caía).
+        # Put the box down by squatting with the arms locked: the legs lower the CoM until the box
+        # touches table B (simpler and more robust than going back to the palm tasks: when rising
+        # with the box in front, the ankle pitch saturated and the robot fell).
         com, dcom = interpolate_vec(
             ctx["com_ini"], ctx["com_ini"] - [0, 0, ctx["baja"]], s, ctx["T"]
         )
@@ -593,8 +593,8 @@ def main():
             ref=ref_fija,
             fuerza=cero,
             color=GR,
-            titulo="Inicio frente a la mesa A",
-            texto="Caja de 3 kg sobre la mesa A (1.00 m)",
+            titulo="Start in front of table A",
+            texto="3 kg box on table A (1.00 m)",
         ),
         dict(
             nombre="acercar",
@@ -602,8 +602,8 @@ def main():
             ref=ref_acercar,
             fuerza=cero,
             color=AZ,
-            titulo="Acercar las manos a la caja",
-            texto="El robot se agacha solo (tarea Palmas)",
+            titulo="Move the hands to the box",
+            texto="The robot squats by itself (Palms task)",
         ),
         dict(
             nombre="apretar",
@@ -612,8 +612,8 @@ def main():
             fuerza=suave,
             color=NA,
             tomar=True,
-            titulo="Apretar la caja",
-            texto="Fuerza de apriete J^T f hasta 2 N_min por palma",
+            titulo="Press the box",
+            texto="Grip force J^T f up to 2 N_min per palm",
         ),
         dict(
             nombre="levantar",
@@ -622,8 +622,8 @@ def main():
             fuerza=uno,
             color=NA,
             rampa_carga=True,
-            titulo="Levantar la caja",
-            texto="Su masa entra al modelo en rampa",
+            titulo="Lift the box",
+            texto="Its mass enters the model as a ramp",
         ),
         dict(
             nombre="preparar",
@@ -632,9 +632,9 @@ def main():
             fuerza=uno,
             color=MO,
             com_xyz=True,
-            titulo="Preparar la caminata",
-            texto=f"El CoM (robot + caja) baja "
-            f"{100*BAJADA_COM:.0f} cm; la caja queda fija respecto del CoM",
+            titulo="Prepare the walk",
+            texto=f"The CoM (robot + box) goes down "
+            f"{100*BAJADA_COM:.0f} cm; the box stays fixed relative to the CoM",
         ),
         dict(nombre="caminar", T=plan.duracion, fuerza=uno, color=MO, caminar=True),
         dict(
@@ -644,8 +644,8 @@ def main():
             fuerza=uno,
             color=MO,
             com_xyz=True,
-            titulo="Dejar la caja sobre la mesa B",
-            texto="Brazos bloqueados: las piernas bajan el CoM hasta apoyar la caja",
+            titulo="Put the box on table B",
+            texto="Locked arms: the legs lower the CoM until the box rests on the table",
         ),
         dict(
             nombre="soltar",
@@ -656,8 +656,8 @@ def main():
             com_xyz=True,
             palmas=True,
             rampa_descarga=True,
-            titulo="Soltar la caja",
-            texto="La masa sale del modelo en rampa y el apriete baja a 0",
+            titulo="Release the box",
+            texto="The mass leaves the model as a ramp and the grip goes down to 0",
         ),
         dict(
             nombre="retirar",
@@ -665,8 +665,8 @@ def main():
             ref=ref_retirar,
             fuerza=cero,
             color=AZ,
-            titulo="Retirar las manos",
-            texto="Manos en guardia, lejos de la caja",
+            titulo="Move the hands away",
+            texto="Hands in guard, away from the box",
         ),
         dict(
             nombre="volver",
@@ -674,7 +674,7 @@ def main():
             ref=ref_volver,
             fuerza=cero,
             color=GR,
-            titulo="Volver a la postura inicial",
+            titulo="Return to the initial posture",
             texto="",
         ),
         dict(
@@ -683,12 +683,12 @@ def main():
             ref=ref_final,
             fuerza=cero,
             color=VE,
-            titulo="TERMINADO",
-            texto="Caja llevada de la mesa A a la mesa B: tomar, girar, caminar, dejar",
+            titulo="FINISHED",
+            texto="Box moved from table A to table B: pick up, turn, walk, put down",
         ),
     ]
 
-    # ------------------------------------------------------------ registro
+    # ------------------------------------------------------------ log
     claves = [
         "t",
         "etapa",
@@ -784,7 +784,7 @@ def main():
             lip_x = np.array([com_des[0], 0.0, 0.0])
             lip_y = np.array([com_des[1], 0.0, 0.0])
             print(
-                f"   LIP: z_c = {z_c:.3f} m (CoM de robot + caja), omega = "
+                f"   LIP: z_c = {z_c:.3f} m (CoM of robot + box), omega = "
                 f"{np.sqrt(G / z_c):.2f} 1/s"
             )
             for sgi in plan.segmentos:
@@ -792,7 +792,7 @@ def main():
                     hud.huella(f"plan_{sgi['paso']}", rectangulo_pie(*sgi["destino"]), VIOLETA)
         else:
             pila(E.get("com_xyz", False), palmas=E.get("palmas", False))
-            hud.texto(0, f"Fase 5 - {i_et}/{len(etapas)}: {E['titulo']}", E["color"], 1.5)
+            hud.texto(0, f"Phase 5 - {i_et}/{len(etapas)}: {E['titulo']}", E["color"], 1.5)
             hud.texto(1, E["texto"], vis.GRIS, 1.15)
         if E["nombre"] == "preparar":
             t_brazos.set_reference(modelo.qa[sup])
@@ -806,16 +806,16 @@ def main():
             ctx["O_B"] = 0.5 * (fin["L"][0] + fin["R"][0])
             ctx["psi_B"] = angulo_medio(yaw_de(fin["L"][1]), yaw_de(fin["R"][1])) - yaw_pies0
             ctx["com_B"] = ctx["O_B"][:2] + rz(ctx["psi_B"])[:2, :2] @ (com0[:2] - medio0[:2])
-            # cuánto bajar: altura medida de la caja (resbala ~1 cm al caminar) sobre la mesa
+            # how far to go down: measured box height (it slips ~1 cm while walking) above the table
             ctx["baja"] = max(
                 almacen.pose_caja(c, caja)[0][2] - (ALTURA_B + c_caja / 2) + 0.004, 0.0
             )
-            print(f"   la caja está {100*ctx['baja']:.1f} cm sobre la mesa B: el CoM baja eso")
+            print(f"   the box is {100*ctx['baja']:.1f} cm above table B: the CoM goes down that much")
         if E["nombre"] == "soltar":
             confirmar_apoyo_caja(c, caja, mesas[2])
             robot.t_suelta = robot.t_fisico
             tomada = False
-            # la caja quedó entre las palmas del modelo: se abren desde ahí
+            # the box is between the palms of the model: they open from there
             PL, PR = modelo.pose(PALM_FRAMES["L"])[0], modelo.pose(PALM_FRAMES["R"])[0]
             ctx["caja_B"] = 0.5 * (PL + PR)
             v = PR - PL
@@ -829,7 +829,7 @@ def main():
             mpc_ms = np.nan
             codigo_apoyo = 0
 
-            # ---------------------------------------------- carga (rampas)
+            # ---------------------------------------------- load (ramps)
             if E.get("rampa_carga") and tomada:
                 cambiar_carga(suave(s / RAMPA_CARGA))
                 carga_activa = True
@@ -838,7 +838,7 @@ def main():
                 cambiar_carga(frac)
                 carga_activa = frac > 0
 
-            # ---------------------------------------------- referencias
+            # ---------------------------------------------- references
             if E.get("caminar"):
                 tp = reloj.t
                 i_seg = plan.indice_segmento(tp)
@@ -871,7 +871,7 @@ def main():
                     jerk = np.array(mpc.resolver(lip_x, lip_y, zr, np.zeros((MPC_N, 2)), regiones))
                     mpc_ms = 1000 * (time.perf_counter() - t_qp)
                     if "SOLVED" not in mpc.ultimo["status"].upper():
-                        print(f"   QP del MPC sin solución en t = {t_global:.2f} s")
+                        print(f"   MPC QP without a solution at t = {t_global:.2f} s")
                     predicciones.append((t_global, mpc.ultimo["zmp"].copy()))
                     hud.linea("prediccion", mpc.ultimo["zmp"], MORADO, ancho=3)
                 lip_x = integrar_lip(lip_x, jerk[0], CONTROL_DT)
@@ -890,7 +890,7 @@ def main():
                     ya, yb, wz = yaw_de(sg["plan"]["L"][1]), yaw_de(sg["plan"]["R"][1]), 0.0
                 psi = angulo_medio(ya, yb) - yaw_pies0
                 t_pelvis.set_reference(rz(psi) @ R_pelvis0, [0.0, 0.0, wz])
-                # Marco de transporte: caja fija respecto del CoM del LIP y del yaw de la pelvis
+                # Transport frame: box fixed relative to the LIP CoM and the pelvis yaw
                 c_des = caja_transporte(com_des, psi)
                 d = rz(psi) @ np.r_[d_caja, 0.0]
                 v_caja = np.r_[dcom_des[:2] + wz * np.array([-d[1], d[0]]), 0.0]
@@ -927,7 +927,7 @@ def main():
                     com_des = np.r_[r["com"], com[2]]
                     t_com_xy.set_reference(np.asarray(r["com"], float))
 
-            # ---------------------------------------------- HQP + modelo de referencia
+            # ---------------------------------------------- HQP + reference model
             dq = ctrl.get_control(modelo)
             modelo.integrate(dq, CONTROL_DT)
             f_ap = n_apriete * E["fuerza"](s)
@@ -935,7 +935,7 @@ def main():
             robot.set_joints_parcial(ip, modelo.qa[ip], dq[6:][ip])
             cop, fz_pie = simular(robot, brazos, N_SUBSTEPS)
 
-            # ---------------------------------------------- medición
+            # ---------------------------------------------- measurement
             st = robot.get_state()
             medido.update(st["xb"], st["quat_b"], st["qa"])
             com, J_com = medido.com()
@@ -948,25 +948,25 @@ def main():
             en_piso = list(robot.contactos)
             poligono = medido.support_polygon(en_piso) if en_piso else np.empty((0, 2))
             m_cop = margen_en_poligono(cop, poligono) if cop is not None else np.nan
-            # Deslizamiento de la caja en las manos: caja en el marco de las palmas
+            # Box slip in the hands: box in the palm frame
             pl, pr = medido.pose(PALM_FRAMES["L"]), medido.pose(PALM_FRAMES["R"])[0]
             rel = pl[1].T @ (pos_caja - 0.5 * (pl[0] + pr))
             if tomada and rel0 is None and E["nombre"] == "levantar":
                 rel0 = rel
             desliz = np.linalg.norm(rel - rel0) if (rel0 is not None and tomada) else np.nan
             malos = [
-                (nombre_link[ct[3]], "mesa " + "AABB"[i_m])
+                (nombre_link[ct[3]], "table " + "AABB"[i_m])
                 for i_m, mz in enumerate(mesas)
                 for ct in p.getContactPoints(bodyA=robot.body_id, bodyB=mz, physicsClientId=c)
             ]
             malos += [
-                (nombre_link[ct[3]], "caja")
+                (nombre_link[ct[3]], "box")
                 for ct in p.getContactPoints(bodyA=robot.body_id, bodyB=caja, physicsClientId=c)
                 if ct[3] not in ids_mano_todos or E["nombre"] in FASES_SIN_CAJA
             ]
             for clave in set(malos):
                 if clave not in contactos_malos:
-                    print(f"   ! contacto no deseado t={t_global:.2f} s: {clave[0]} con {clave[1]}")
+                    print(f"   ! unwanted contact t={t_global:.2f} s: {clave[0]} with {clave[1]}")
                 contactos_malos[clave] = contactos_malos.get(clave, 0) + 1
 
             log["t"].append(t_global)
@@ -1005,7 +1005,7 @@ def main():
                 log["z_" + f].append(pies[f][0][2])
                 log["zm_" + f].append(modelo.pose(SOLE_FRAMES[f])[0][2])
                 Rm = modelo.pose(SOLE_FRAMES[f])[1]
-                # inclinación del pie: (roll, pitch) de la planta en su propio marco
+                # foot tilt: (roll, pitch) of the sole in its own frame
                 log["inc_" + f].append(np.rad2deg(pin.rpy.matrixToRpy(pies[f][1])[:2]))
                 log["incm_" + f].append(np.rad2deg(pin.rpy.matrixToRpy(Rm)[:2]))
             for n in TAREAS:
@@ -1026,10 +1026,10 @@ def main():
                 hud.refrescar()
                 hud.texto(
                     2,
-                    f"t = {t_global:4.1f} s   caja z = {pos_caja[2]:.3f} m   apriete "
-                    f"L/R = {fp['L'][0]:.0f} / {fp['R'][0]:.0f} N (minimo {n_min:.0f} N)"
+                    f"t = {t_global:4.1f} s   box z = {pos_caja[2]:.3f} m   grip "
+                    f"L/R = {fp['L'][0]:.0f} / {fp['R'][0]:.0f} N (minimum {n_min:.0f} N)"
                     + (
-                        f"   deslizamiento en las manos = {1000*desliz:.1f} mm"
+                        f"   slip in the hands = {1000*desliz:.1f} mm"
                         if np.isfinite(desliz)
                         else ""
                     ),
@@ -1038,8 +1038,8 @@ def main():
                 )
                 hud.texto(
                     3,
-                    f"Balance: margen CoP = {100*m_cop:.1f} cm   error CoM = "
-                    f"{100*log['error_CoM'][-1]:.1f} cm   masa en el modelo = "
+                    f"Balance: CoP margin = {100*m_cop:.1f} cm   CoM error = "
+                    f"{100*log['error_CoM'][-1]:.1f} cm   mass in the model = "
                     f"{medido.masa_carga:.1f} kg",
                     vis.VERDE if m_cop > 0.005 else vis.NARANJA,
                     1.1,
@@ -1054,12 +1054,12 @@ def main():
                     hud.seguir([com[0], com[1], 0.7])
 
             if st["xb"][2] < 0.55 or np.any(np.abs(rpy[:2]) > np.deg2rad(40)):
-                print(f"¡Posible caída en t = {t_global:.2f} s! Se detiene la secuencia.")
-                hud.texto(0, "CAIDA DETECTADA", vis.ROJO, 1.6)
+                print(f"Possible fall at t = {t_global:.2f} s! The sequence stops.")
+                hud.texto(0, "FALL DETECTED", vis.ROJO, 1.6)
                 caido = True
                 break
             if tomada and E["nombre"] != "apretar" and pos_caja[2] < 0.8:
-                print(f"¡La caja se cayó de las manos en t = {t_global:.2f} s!")
+                print(f"The box fell from the hands at t = {t_global:.2f} s!")
                 caja_caida = caido = True
                 break
             if gui:
@@ -1070,7 +1070,7 @@ def main():
                 and abs(tp - 0.5 * (sg["t0"] + sg["t1"])) < CONTROL_DT / 2
                 and sg["paso"] in (2, 6, 10, 14)
             ):
-                capturas.append((f"paso {sg['paso']}  t={t_global:.1f} s", captura(c, com, gui)))
+                capturas.append((f"step {sg['paso']}  t={t_global:.1f} s", captura(c, com, gui)))
         if caido:
             break
         if E.get("tomar"):
@@ -1079,13 +1079,13 @@ def main():
             tomada = True
             fp = almacen.fuerzas_palmas(c, robot.body_id, caja, ids_mano)
             print(
-                f"   Caja tomada: fuerza normal L = {fp['L'][0]:.1f} N, R = {fp['R'][0]:.1f} N "
-                f"(mínimo {n_min:.1f} N)"
+                f"   Box held: normal force L = {fp['L'][0]:.1f} N, R = {fp['R'][0]:.1f} N "
+                f"(minimum {n_min:.1f} N)"
             )
         if E["nombre"] in ("levantar", "caminar", "dejar", "final", "acercar"):
             capturas.append((f"{E['nombre']}  t={t_global:.1f} s", captura(c, com, gui)))
 
-    # ------------------------------------------------------------ resultados
+    # ------------------------------------------------------------ results
     for k in log:
         log[k] = np.asarray(log[k], dtype=float)
     os.makedirs(CARPETA_RES, exist_ok=True)
@@ -1144,13 +1144,13 @@ def main():
         yaw_meta=yaw_fin_plan,
     )
     rutas = graficas(log, etapas, pisadas, capturas, geo, n_min, args.sufijo, mostrar=gui)
-    print("Gráficas guardadas en:", CARPETA_RES)
+    print("Plots saved in:", CARPETA_RES)
     for r in rutas:
         print("   ", os.path.basename(r))
     if gui:
         import matplotlib.pyplot as plt
 
-        print("\nCierra las ventanas de las gráficas y luego la de PyBullet para terminar.")
+        print("\nClose the plot windows and then the PyBullet window to finish.")
         plt.show()
         try:
             while p.isConnected(c):
@@ -1181,10 +1181,10 @@ def captura(client, com, gui):
 
 
 def aterrizaje(sg, plan, modelo, hud, pisadas, medido=None):
-    """Registra el fin del vuelo planificado; el contacto se confirma aparte."""
+    """Record the end of the planned swing; the contact is confirmed separately."""
     f = sg["libre"]
     pose = modelo.pose(SOLE_FRAMES[f])
-    # Se conserva la pisada del plan, no la pose integrada.
+    # The planned footstep is kept, not the integrated pose.
     pisadas.append(
         dict(
             pie=f,
@@ -1205,34 +1205,34 @@ def texto_segmento(sg, plan, hud, args):
         f, s = sg["libre"], sg["apoyo"][0]
         giro = np.rad2deg(yaw_de(sg["destino"][1]) - yaw_de(sg["plan"][f][1]))
         mov = (
-            f"gira {giro:+.0f} grados"
+            f"turns {giro:+.0f} degrees"
             if abs(giro) > 0.5
-            else f"avanza {100*np.linalg.norm(sg['destino'][0][:2]-sg['plan'][f][0][:2]):.0f} cm"
+            else f"advances {100*np.linalg.norm(sg['destino'][0][:2]-sg['plan'][f][0][:2]):.0f} cm"
         )
-        titulo = f"Paso {sg['paso']}/{n} con la caja: apoyo simple sobre el pie {NOMBRE_PIE[s]}"
+        titulo = f"Step {sg['paso']}/{n} with the box: single support on the {NOMBRE_PIE[s]} foot"
         texto = (
-            f"El pie {NOMBRE_PIE[f]} {mov}; la caja va fija respecto del CoM del LIP "
-            "y del yaw de la pelvis"
+            f"The {NOMBRE_PIE[f]} foot {mov}; the box is fixed relative to the LIP CoM "
+            "and the pelvis yaw"
         )
         color = COLOR_PIE[s]
     else:
         titulo = (
-            f"Paso {sg['paso']}/{n}: doble apoyo"
+            f"Step {sg['paso']}/{n}: double support"
             if 0 < sg["paso"] < n
             else (
-                "Inicio de la caminata con la caja"
+                "Start of the walk with the box"
                 if sg["paso"] == 0
-                else "Ultimo doble apoyo: el MPC frena el CoM frente a la mesa B"
+                else "Last double support: the MPC stops the CoM in front of table B"
             )
         )
-        texto = "El ZMP pasa de un pie al otro (LIP + MPC, clase 07)"
+        texto = "The ZMP moves from one foot to the other (LIP + MPC, class 07)"
         color = vis.GRIS
-    hud.texto(0, "Fase 5 - " + titulo, color, 1.5)
+    hud.texto(0, "Phase 5 - " + titulo, color, 1.5)
     hud.texto(1, texto, vis.GRIS, 1.15)
 
 
 # ============================================================================
-# Resumen y gráficas
+# Summary and plots
 # ============================================================================
 def imprimir_resumen(
     log, etapas, final, mpc, ctrl, pisadas, n_min, malos, nombres, medio0, medio_fin
@@ -1247,72 +1247,72 @@ def imprimir_resumen(
     llevando = en("levantar", "preparar", "caminar", "dejar")
     simple = log["apoyo"] > 0
     print("\n" + "=" * 72)
-    print("RESULTADOS - Fase 5: tomar la caja, girar, caminar y dejarla en la mesa B")
+    print("RESULTS - Phase 5: pick up the box, turn, walk and put it on table B")
     print("=" * 72)
-    print(f"Ciclo completo (sin caída, caja en la mesa B): {'sí' if final['ok'] else 'NO'}")
+    print(f"Full cycle (no fall, box on table B)    : {'yes' if final['ok'] else 'NO'}")
     print(
-        f"Caja final: error de posición {100*final['err']:.1f} cm, yaw {final['err_yaw']:.1f}°, "
-        f"inclinación {final['incl']:.1f}°  (sobre la mesa: {'sí' if final['sobre_mesa'] else 'no'})"
+        f"Final box: position error {100*final['err']:.1f} cm, yaw {final['err_yaw']:.1f}°, "
+        f"tilt {final['incl']:.1f}°  (on the table: {'yes' if final['sobre_mesa'] else 'no'})"
     )
     t_et = {n: CONTROL_DT * (et == i + 1).sum() for i, n in enumerate(nombres_et)}
     print(
-        f"Tiempos: tomar {t_et['inicio']+t_et['acercar']+t_et['apretar']+t_et['levantar']:.1f} s"
-        f", preparar {t_et['preparar']:.1f} s, caminar {t_et['caminar']:.1f} s, dejar "
+        f"Times: pick up {t_et['inicio']+t_et['acercar']+t_et['apretar']+t_et['levantar']:.1f} s"
+        f", prepare {t_et['preparar']:.1f} s, walk {t_et['caminar']:.1f} s, place "
         f"{sum(t_et[n] for n in nombres_et[6:]):.1f} s, total {log['t'][-1]:.1f} s"
     )
     if cam.any():
         d = np.linalg.norm(log["com"][cam][-1, :2] - log["com"][cam][0, :2])
         print(
-            f"Pasos / recorrido del CoM / yaw final   : {len(pisadas)} / {100*d:.0f} cm / "
+            f"Steps / CoM path / final yaw            : {len(pisadas)} / {100*d:.0f} cm / "
             f"{np.rad2deg(log['yaw'][-1]):.1f}°"
         )
     print(
-        f"QP del MPC: tiempo medio / fallos       : {np.nanmean(log['mpc_ms']):.1f} ms / "
+        f"MPC QP: mean time / failures : {np.nanmean(log['mpc_ms']):.1f} ms / "
         f"{mpc.fallos if mpc else '-'}"
     )
-    print("-- Caja --")
+    print("-- Box --")
     print(
-        f"Apriete mín. mientras la lleva (L / R)  : {np.nanmin(log['fn_L'][llevando]):.0f} / "
+        f"Min grip while carrying (L / R)         : {np.nanmin(log['fn_L'][llevando]):.0f} / "
         f"{np.nanmin(log['fn_R'][llevando]):.0f} N  (N_min = {n_min:.1f} N)"
     )
     print(
-        f"Deslizamiento máx. de la caja en manos  : {1000*np.nanmax(log['desliz']):.1f} mm "
-        f"(caminando: {1000*np.nanmax(np.where(cam, log['desliz'], np.nan)):.1f} mm)"
+        f"Max box slip in the hands               : {1000*np.nanmax(log['desliz']):.1f} mm "
+        f"(walking: {1000*np.nanmax(np.where(cam, log['desliz'], np.nan)):.1f} mm)"
     )
     e_caja = np.linalg.norm(log["caja"] - log["caja_des"], axis=1)
     print(
-        f"Error máx. caja vs referencia (llevando): {100*np.nanmax(e_caja[llevando]):.1f} cm"
-        f"   (caminando: {100*np.nanmax(e_caja[cam]):.1f} cm)"
+        f"Max box vs reference error (carrying)   : {100*np.nanmax(e_caja[llevando]):.1f} cm"
+        f"   (walking: {100*np.nanmax(e_caja[cam]):.1f} cm)"
     )
     print("-- Balance --")
     m_cop = log["margen_CoP"]
     print(
-        f"Margen mín. CoP SIN FILTRO (todo/simple): {100*np.nanmin(m_cop):.2f} / "
+        f"Min UNFILTERED CoP margin (all/single)  : {100*np.nanmin(m_cop):.2f} / "
         f"{100*np.nanmin(m_cop[simple]) if simple.any() else np.nan:.2f} cm"
     )
     print(
-        f"Error máx. CoM xy (de pie / caminando)  : {100*log['error_CoM'][~cam].max():.2f} / "
+        f"Max CoM xy error (standing / walking)   : {100*log['error_CoM'][~cam].max():.2f} / "
         f"{100*log['error_CoM'][cam].max() if cam.any() else np.nan:.2f} cm"
     )
-    print(f"Error máx. pies de apoyo                : {1000*log['error_soporte'].max():.1f} mm")
-    print("-- Articulaciones --")
+    print(f"Max stance foot error                   : {1000*log['error_soporte'].max():.1f} mm")
+    print("-- Joints --")
     filt = gr.filtrar(log["tau_rel"], int(round(0.1 / CONTROL_DT)))
     sat = (log["tau_rel"] > 0.95).any(axis=1)
     print(
-        f"Torque > 95% del límite en el {100*sat.mean():.1f}% del tiempo "
-        f"(caminando {100*sat[cam].mean() if cam.any() else 0:.1f}%)"
+        f"Torque > 95% of the limit during {100*sat.mean():.1f}% of the time "
+        f"(walking {100*sat[cam].mean() if cam.any() else 0:.1f}%)"
     )
-    print("   articulación               pico inst. / media 0.1 s / tiempo > 95%")
+    print("   joint                      inst. peak / 0.1 s mean / time > 95%")
     for j in np.argsort(-filt.max(0))[:6]:
         print(
             f"   {nombres[j]:26s} {100*log['tau_rel'][:, j].max():5.0f}% / "
             f"{100*filt[:, j].max():5.0f}% / {100*(log['tau_rel'][:, j] > 0.95).mean():4.1f}%"
         )
     print(
-        f"Contactos no deseados                   : "
-        f"{', '.join(f'{a} con {b} ({n})' for (a, b), n in malos.items()) or 'ninguno'}"
+        f"Unwanted contacts                       : "
+        f"{', '.join(f'{a} with {b} ({n})' for (a, b), n in malos.items()) or 'none'}"
     )
-    print(f"Fallas numéricas del HQP                : {getattr(ctrl, 'fallos', 0)}")
+    print(f"HQP numerical failures                  : {getattr(ctrl, 'fallos', 0)}")
     print("=" * 72)
 
 
@@ -1324,10 +1324,10 @@ def graficas(log, etapas, pisadas, capturas, geo, n_min, sufijo, mostrar):
     rutas = []
     C = gr.COLORES
 
-    # ---- 1. Vista superior
+    # ---- 1. Top view
     fig, ax = plt.subplots(figsize=(8.5, 8))
     for i, (esq, nom, col) in enumerate(
-        zip(geo["mesas"], ("mesa A", "mesa B"), ("#c9a27e", "#8fb0d0"))
+        zip(geo["mesas"], ("table A", "table B"), ("#c9a27e", "#8fb0d0"))
     ):
         ax.fill(*gr.rectangulo_cerrado(esq).T, color=col, alpha=0.5, label=nom)
         ax.text(*esq.mean(0), nom, ha="center", va="center", fontsize=10)
@@ -1342,17 +1342,17 @@ def graficas(log, etapas, pisadas, capturas, geo, n_min, sufijo, mostrar):
         log["zmp_plan"][:, 1],
         color="tab:purple",
         lw=1,
-        label="ZMP planificado (MPC)",
+        label="planned ZMP (MPC)",
     )
-    ax.plot(log["com"][:, 0], log["com"][:, 1], color=C["com"], lw=1.5, label="CoM medido")
+    ax.plot(log["com"][:, 0], log["com"][:, 1], color=C["com"], lw=1.5, label="measured CoM")
     ax.plot(
-        log["caja"][:, 0], log["caja"][:, 1], color="tab:orange", lw=2.5, label="centro de la caja"
+        log["caja"][:, 0], log["caja"][:, 1], color="tab:orange", lw=2.5, label="box center"
     )
     a, b = almacen.DIMS_CAJA[:2]
     for cc, yaw, ls, lab in (
-        (geo["c_rec"], 0.0, "--", "caja al inicio"),
-        (geo["c_meta"], geo["yaw_meta"], ":", "caja: destino"),
-        (log["caja"][-1], log["yaw_caja"][-1], "-", "caja al final"),
+        (geo["c_rec"], 0.0, "--", "initial box"),
+        (geo["c_meta"], geo["yaw_meta"], ":", "box: target"),
+        (log["caja"][-1], log["yaw_caja"][-1], "-", "final box"),
     ):
         R = rz(yaw)[:2, :2]
         esq = cc[:2] + np.array([[-a, -b], [a, -b], [a, b], [-a, b]]) / 2 @ R.T
@@ -1360,38 +1360,38 @@ def graficas(log, etapas, pisadas, capturas, geo, n_min, sufijo, mostrar):
     ax.set_aspect("equal")
     ax.set_xlabel("x [m]")
     ax.set_ylabel("y [m]")
-    ax.set_title("Vista superior: tomar en A, girar en el sitio, caminar y dejar en B")
+    ax.set_title("Top view: pick up at A, turn in place, walk and put down at B")
     ax.legend(loc="center left", bbox_to_anchor=(1.01, 0.5))
     rutas.append(gr.guardar(fig, CARPETA_RES, f"fase5_1_vista_superior{sufijo}.png"))
 
-    # ---- 2. Series de tiempo
+    # ---- 2. Time series
     fig, axs = plt.subplots(4, 1, figsize=(12, 11), sharex=True)
-    desc = [E["nombre"] for E in etapas]
+    desc = ["start", "approach", "grip", "lift", "prepare", "walk", "place", "release", "retreat", "return", "end"]
     for i, axx in enumerate(axs):
         gr.sombrear_fases(axx, t, et, etiquetas=(i == 0))
         gr.sombrear_apoyo(axx, t, log["apoyo"])
-    axs[0].plot(t, log["caja"][:, 2], color="tab:orange", label="caja z (medida)")
-    axs[0].plot(t, log["caja_des"][:, 2], "k--", lw=1, label="caja z (deseada)")
+    axs[0].plot(t, log["caja"][:, 2], color="tab:orange", label="box z (measured)")
+    axs[0].plot(t, log["caja_des"][:, 2], "k--", lw=1, label="box z (desired)")
     axs[0].axhline(
-        1.0 + almacen.DIMS_CAJA[2] / 2, color="0.5", ls=":", lw=1, label="caja apoyada en una mesa"
+        1.0 + almacen.DIMS_CAJA[2] / 2, color="0.5", ls=":", lw=1, label="box resting on a table"
     )
-    axs[0].set_ylabel("altura [m]")
+    axs[0].set_ylabel("height [m]")
     axs[0].legend(loc="lower right", ncol=3)
-    axs[0].set_title("Caja: altura, apriete y deslizamiento en las manos")
-    axs[1].plot(t, gr.filtrar(log["fn_L"], 5), color=C["pie_L"], label="palma izq.")
-    axs[1].plot(t, gr.filtrar(log["fn_R"], 5), color=C["pie_R"], label="palma der.")
+    axs[0].set_title("Box: height, grip and slip in the hands")
+    axs[1].plot(t, gr.filtrar(log["fn_L"], 5), color=C["pie_L"], label="left palm")
+    axs[1].plot(t, gr.filtrar(log["fn_R"], 5), color=C["pie_R"], label="right palm")
     axs[1].axhline(n_min, color="r", ls="--", lw=1, label=f"N_min = {n_min:.0f} N")
-    axs[1].set_ylabel("fuerza normal [N]")
+    axs[1].set_ylabel("normal force [N]")
     axs[1].legend(loc="upper right", ncol=3)
     axs[2].plot(t, 1000 * log["desliz"], color="tab:brown")
-    axs[2].set_ylabel("caja respecto de\nlas palmas [mm]")
+    axs[2].set_ylabel("box relative to\nthe palms [mm]")
     axs[3].plot(
-        t, 100 * log["margen_CoP"], color=C["cop"], lw=0.5, alpha=0.4, label="margen CoP crudo"
+        t, 100 * log["margen_CoP"], color=C["cop"], lw=0.5, alpha=0.4, label="raw CoP margin"
     )
     axs[3].plot(
-        t, 100 * gr.filtrar(log["margen_CoP"]), color=C["cop"], label="margen CoP (solo visual)"
+        t, 100 * gr.filtrar(log["margen_CoP"]), color=C["cop"], label="CoP margin (display only)"
     )
-    axs[3].plot(t, 100 * log["error_CoM"], color=C["com"], label="error CoM xy")
+    axs[3].plot(t, 100 * log["error_CoM"], color=C["com"], label="CoM xy error")
     axs[3].axhline(0, color="k", lw=0.8)
     axs[3].set_ylabel("[cm]")
     axs[3].set_xlabel("t [s]")
@@ -1399,7 +1399,7 @@ def graficas(log, etapas, pisadas, capturas, geo, n_min, sufijo, mostrar):
     fig.text(
         0.5,
         0.005,
-        "Etapas: " + "   ".join(f"{i+1}) {d}" for i, d in enumerate(desc)),
+        "Stages: " + "   ".join(f"{i+1}) {d}" for i, d in enumerate(desc)),
         ha="center",
         fontsize=9,
     )
@@ -1412,13 +1412,13 @@ def graficas(log, etapas, pisadas, capturas, geo, n_min, sufijo, mostrar):
     for j in np.argsort(-crudo.max(0))[:6]:
         ax.plot(t, 100 * crudo[:, j], lw=0.8, label=NOMBRES_MOTOR[j])
     ax.axhline(100, color="r", ls="--", lw=1)
-    ax.set_ylabel("|torque| / límite [%] sin filtro")
+    ax.set_ylabel("|torque| / limit [%] unfiltered")
     ax.set_xlabel("t [s]")
-    ax.set_title("Las 6 más exigidas · log 100 Hz; datos 500 Hz en diagnóstico común")
+    ax.set_title("The 6 most loaded · 100 Hz log; 500 Hz data in the common diagnostics")
     ax.legend(loc="upper left", ncol=3)
     rutas.append(gr.guardar(fig, CARPETA_RES, f"fase5_3_torques{sufijo}.png"))
 
-    # ---- 4. Capturas
+    # ---- 4. Snapshots
     if capturas:
         n = len(capturas)
         cols = 4
@@ -1429,7 +1429,7 @@ def graficas(log, etapas, pisadas, capturas, geo, n_min, sufijo, mostrar):
         for axx, (tit, img) in zip(np.ravel(axs), capturas):
             axx.imshow(img)
             axx.set_title(tit, fontsize=9)
-        fig.suptitle("Fase 5: tomar la caja, girar, caminar y dejarla en la mesa B")
+        fig.suptitle("Phase 5: pick up the box, turn, walk and put it on table B")
         rutas.append(gr.guardar(fig, CARPETA_RES, f"fase5_4_capturas{sufijo}.png"))
     if not mostrar:
         plt.close("all")
