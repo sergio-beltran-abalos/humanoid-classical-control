@@ -60,10 +60,10 @@ robots walk at 4 to 7 cm/s. On the H1-2 at least one joint is above 95% of its t
 | :--- | :--- | :--- |
 | When to step | Only when the capture point leaves the feet | An earlier decision, learned from many pushes |
 | Step duration | Fixed | Shorter steps for stronger pushes |
-| Model | LIP: constant height, no angular momentum | Arms, trunk and height, learned in the full simulation |
+| Prediction of the landing point | LIP: constant height, no angular momentum | Learned in the full simulation |
 | ZMP and joint limits | Enforced by the controller | Not guaranteed, so the controller stays underneath |
 
 The policy would have costs: it needs many simulated falls to train, the result depends on the reward,
-and it is harder to explain why it fails. For this reason it would only choose the time and place of
+and it is harder to explain why it fails. For this reason it would only choose the time, speed and place of
 the step. This is a proposal and has not been tested. The comparison would use new random pushes for
 training and the same 40 pushes of the benchmark only for the final test.
