@@ -176,7 +176,7 @@ docs/        analysis and course topics
 
 ## Context
 
-This was a project for the Advanced Robotics course (MT5305) at the University of Engineering and Technology (UTEC), Lima, Peru, 2026-II. This repository has my part: the classical control of the four robots, the simulations and the benchmark. My teammates worked on reinforcement learning in their own repository, which is not included here.
+This was a project for the Advanced Robotics course (MT5305) at the University of Engineering and Technology (UTEC), Lima, Peru, 2026-II.
 
 - **Author:** Sergio Edmundo Beltran Abalos
 - **Robot models, licenses and references:** [`CREDITS.md`](CREDITS.md)
