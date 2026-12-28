@@ -222,7 +222,11 @@ The next things I would try:
 
 - A faster capture step, or deciding earlier to take it.
 - Letting the MPC choose where to step, not only how to move the center of mass.
-- Reinforcement learning on top of this controller to adjust the capture step, tested with the same 40 pushes.
+- Reinforcement learning (RL) to decide the capture step.
+
+**Why RL, and where.** Standing, walking and planned motions already work with a model, so I would not replace them. The weak point is the recovery from strong pushes: in 15 of 40 the capture point was out of reach when the foot landed, and the robot fell in all of them. My controller starts the step only when the capture point leaves the feet, always with the same duration, and uses a model with constant height that does not use the arms. A policy trained with many random pushes could learn when to step, how fast, and how to use the rest of the body.
+
+I would keep the current controller underneath and let the policy choose only the time and place of the step. The controller would still keep the ZMP command inside the foot and the joints within their limits, which a policy alone does not guarantee. The same 40 pushes would show if it really helps: the number to beat is 27 of 40.
 
 Limitations and more detail in [`docs/analysis.md`](docs/analysis.md). The course topics behind each part are in [`docs/course_topics.md`](docs/course_topics.md).
 
