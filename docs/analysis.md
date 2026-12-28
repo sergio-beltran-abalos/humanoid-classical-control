@@ -52,3 +52,5 @@ robots walk at 4 to 7 cm/s. On the H1-2 at least one joint is above 95% of its t
 3. Footstep adjustment in the torque-controlled walk of the PI Plus.
 4. Closed-loop grip force on the H1-2.
 5. Sensor noise and delays in the benchmark.
+6. Reinforcement learning on top of the Atom01 controller to adjust the capture step, tested with the
+   same 40 pushes.
