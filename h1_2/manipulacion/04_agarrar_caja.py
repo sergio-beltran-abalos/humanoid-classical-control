@@ -924,7 +924,7 @@ def imprimir_resumen(log, caido, final, ctrl, robot, args, n_min, fases):
     print("RESULTS - Phase 3: pick up and transfer a box (standing)")
     print("=" * 70)
     print(
-        f"Grasp: {args.agarre}   box mass: {args.masa:.1f} kg   load in the model: "
+        f"Grasp: {'friction' if args.agarre == 'friccion' else 'constraint'}   box mass: {args.masa:.1f} kg   load in the model: "
         f"{'NO' if args.sin_carga_en_modelo else 'yes'}"
     )
     print(f"Robot without falling                     : {'yes' if not caido else 'NO'}")

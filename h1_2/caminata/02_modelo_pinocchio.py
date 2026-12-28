@@ -64,8 +64,8 @@ def prueba_cinematica(robot, modelo, n=20):
     print("=" * 70)
     print(f"2. FORWARD KINEMATICS ({n} random configurations)")
     err_com = []
-    err_pos = {"plantas": [], "manos": []}
-    err_rot = {"plantas": [], "manos": []}
+    err_pos = {"soles": [], "hands": []}
+    err_rot = {"soles": [], "hands": []}
     for _ in range(n):
         xb, quat, qa = pose_aleatoria(robot)
         robot.set_initial(xb, quat, qa)
@@ -80,7 +80,7 @@ def prueba_cinematica(robot, modelo, n=20):
             err_pos[grupo].append(np.linalg.norm(pos_pin - np.asarray(pos_pb)))
             err_rot[grupo].append(np.linalg.norm(R_pin - R_pb))
     print(f"   Max CoM error:               {max(err_com):.2e} m")
-    for g in ("plantas", "manos"):
+    for g in ("soles", "hands"):
         print(f"   Max position error {g:8s}{max(err_pos[g]):.2e} m")
         print(f"   Max rotation error {g:8s}{max(err_rot[g]):.2e}")
     return max(err_com + sum(err_pos.values(), []) + sum(err_rot.values(), []))
@@ -88,9 +88,9 @@ def prueba_cinematica(robot, modelo, n=20):
 
 def efectores(robot):
     """(group, Pinocchio frame, PyBullet link, offset in the link) to compare."""
-    lista = [("plantas", SOLE_FRAMES[pie], robot.foot_link_ids[pie], SOLE_OFFSET)
+    lista = [("soles", SOLE_FRAMES[pie], robot.foot_link_ids[pie], SOLE_OFFSET)
              for pie in SOLE_FRAMES]
-    lista += [("manos", HAND_LINKS[lado], id_eslabon(robot, HAND_LINKS[lado]), np.zeros(3))
+    lista += [("hands", HAND_LINKS[lado], id_eslabon(robot, HAND_LINKS[lado]), np.zeros(3))
               for lado in HAND_LINKS]
     return lista
 
@@ -114,8 +114,8 @@ def prueba_jacobianos(robot, modelo, n=20):
     masas = np.array([p.getDynamicsInfo(robot.body_id, j, physicsClientId=c)[0]
                       for j in range(-1, n_links)])
     err_com = []
-    err_w = {"plantas": [], "manos": []}
-    err_v = {"plantas": [], "manos": []}
+    err_w = {"soles": [], "hands": []}
+    err_v = {"soles": [], "hands": []}
     for _ in range(n):
         xb, quat, qa = pose_aleatoria(robot)
         robot.set_initial(xb, quat, qa)
@@ -146,7 +146,7 @@ def prueba_jacobianos(robot, modelo, n=20):
             err_w[grupo].append(np.linalg.norm(w - w_pb))
             err_v[grupo].append(np.linalg.norm(v_cm - v_pb))
     print(f"   Max error J_com dq:              {max(err_com):.2e} m/s")
-    for g in ("plantas", "manos"):
+    for g in ("soles", "hands"):
         print(f"   Max angular vel. error {g:8s} {max(err_w[g]):.2e} rad/s")
         print(f"   Max linear vel. error  {g:8s} {max(err_v[g]):.2e} m/s")
     return max(err_com + sum(err_w.values(), []) + sum(err_v.values(), []))

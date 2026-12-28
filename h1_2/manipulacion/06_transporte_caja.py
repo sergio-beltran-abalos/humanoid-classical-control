@@ -767,7 +767,7 @@ def main():
         brazos.activar_interpolacion_referencia(CONTROL_DT)
     robot.marcar_inicio_tarea()
     for i_et, E in enumerate(etapas, start=1):
-        print(f"[{i_et:2d}/{len(etapas)}] {E['nombre']}")
+        print(f"[{i_et:2d}/{len(etapas)}] {E.get('titulo', 'Walk with the box')}")
         N = int(round(E["T"] / CONTROL_DT))
         ctx["T"] = E["T"]
         ctx["com_ini"] = modelo.com()[0]

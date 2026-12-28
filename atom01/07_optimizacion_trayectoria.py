@@ -116,6 +116,10 @@ VIOLETA, MORADO = [0.6, 0.3, 0.9], [0.45, 0.0, 0.55]
 # ============================================================================
 # 1. Kick optimization
 # ============================================================================
+NOMBRE_ETAPA = {"inicio": "start", "agacharse": "squat", "caminar": "walk", "subir": "rise",
+                "final": "end"}
+
+
 def _nombres_motores():
     r = Robot(gui=False)
     n = r.motor_names
@@ -371,7 +375,7 @@ def demo(datos, metodo, gui, control="tvlqr"):
     sg, i_seg_actual = None, -1
     com, vcom = com0, np.zeros(3)
     for i_et, (etapa, T_et) in enumerate(etapas_pos, start=1):
-        print(f"[{i_et}] {etapa}")
+        print(f"[{i_et}] {NOMBRE_ETAPA[etapa]}")
         N = int(round(T_et / CONTROL_DT))
         if etapa == "caminar":
             lip_x = np.array([com_abajo[0], 0.0, 0.0])
@@ -673,7 +677,7 @@ def imprimir_resumen(filas, ensayos, demo_out, texto_extra=""):
         a, b = (tr[clave], il[clave]) if esc == 1.0 else (esc * tr[clave], esc * il[clave])
         w(f"{nombre:<44s}{format(a, fmt):>16s}{format(b, fmt):>14s}")
     fila("cost J (effort + smoothness + posture)", "costo", ".4f")
-    fila("iteraciones", "iter", "d")
+    fila("iterations", "iter", "d")
     fila("computation time [s]", "t_sol", ".1f")
     fila("dynamics defect (max)", "defecto", ".1e")
     fila("toe error at impact [mm]", "err_golpe", ".2f", 1000)

@@ -279,7 +279,7 @@ def generar_diagnostico(a, evaluacion, prefijo, nombres, limites, dt, log=None):
     sat = (ratio > 0.95).mean(axis=0) * 100
     etiquetas = [_nombre(n) for n in nombres]
     y = np.arange(len(nombres))
-    titulo = prefijo.name + ' · raw physical samples · no smoothing'
+    titulo = prefijo.name.replace('fase', 'Phase ') + ' · raw physical samples · no smoothing'
     f, axs = _figura(alto=12)
     ax = axs[0, 0]
     ax.barh(y, pico, color='#c9d5df', label='Absolute peak')
@@ -405,7 +405,7 @@ def generar_diagnostico(a, evaluacion, prefijo, nombres, limites, dt, log=None):
         ax.grid(alpha=0.2)
         ax.tick_params(axis='y', labelsize=8)
     f.suptitle(
-        prefijo.name + ' · joint tracking with aligned times\n'
+        prefijo.name.replace('fase', 'Phase ') + ' · joint tracking with aligned times\n'
         'A low RMS does not replace checking CoM, feet, hands, contacts and the full task.',
         fontsize=12,
     )
@@ -476,7 +476,7 @@ def generar_diagnostico(a, evaluacion, prefijo, nombres, limites, dt, log=None):
     for ax in axs.flat:
         ax.grid(alpha=0.2)
     f.suptitle(
-        prefijo.name + ' · contact and task tracking\n'
+        prefijo.name.replace('fase', 'Phase ') + ' · contact and task tracking\n'
         'Simulated contacts; zeros outside the grasp do not mean a failure.',
         fontsize=12,
     )
@@ -572,7 +572,7 @@ def generar_diagnostico(a, evaluacion, prefijo, nombres, limites, dt, log=None):
     for ax in axs.flat:
         ax.grid(alpha=0.2)
     f.suptitle(
-        prefijo.name + ' · what the smoothing of the figures changes\n'
+        prefijo.name.replace('fase', 'Phase ') + ' · what the smoothing of the figures changes\n'
         'The centered mean mixes instants; it does not validate supports or change the controller.',
         fontsize=12,
     )

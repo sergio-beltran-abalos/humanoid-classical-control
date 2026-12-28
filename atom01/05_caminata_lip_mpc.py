@@ -110,6 +110,10 @@ MORADO = [0.45, 0.0, 0.55]
 CARPETA_RES = os.path.join(CARPETA_PROYECTO, "resultados")
 
 
+NOMBRE_ETAPA = {"inicio": "start", "agacharse": "squat", "caminar": "walk", "subir": "rise",
+                "final": "end"}
+
+
 def lista_pasos(n, largo):
     """Alternating footsteps (right foot first); the last step brings the feet together."""
     return [("R" if k % 2 else "L", min(k, n - 1) * largo) for k in range(1, n + 1)]
@@ -197,7 +201,7 @@ def main():
     sg = None
 
     for i_et, (etapa, T_et) in enumerate(etapas, start=1):
-        print(f"[{i_et}/{len(etapas)}] {etapa}")
+        print(f"[{i_et}/{len(etapas)}] {NOMBRE_ETAPA[etapa]}")
         N = int(round(T_et / CONTROL_DT))
         if etapa == "caminar":
             lip_x = np.array([com_abajo[0], 0.0, 0.0])
@@ -513,7 +517,7 @@ def imprimir_resumen(log, caido, plan, ctrl, mpc, pisadas, z_c, peso):
     print(f"Max HQP lock error                      : {log['lock_max'].max():.1e}")
     print("-- Balance (class 07) --")
     m_cop = gr.filtrar(log["margen_CoP"])
-    print(f"Min filtered CoP margin (all / single): {100*np.nanmin(m_cop):.2f} / "
+    print(f"Min filtered CoP margin (all / single)  : {100*np.nanmin(m_cop):.2f} / "
           f"{100*np.nanmin(m_cop[simple]):.2f} cm   (raw CoP at the edge: "
           f"{100*np.mean(log['margen_CoP'][simple] < 0.003):.0f}% of single support)")
     print(f"Min CoM margin (single support)         : {100*np.nanmin(log['margen_CoM'][simple]):.2f}"
@@ -659,7 +663,7 @@ def graficas(log, plan, predicciones, pisadas, capturas, pies0, z_c, peso, mostr
         axs[0].plot(t, 100 * log["z_" + f], color=col_pie[f], label=f"{NOMBRE_PIE[f]} foot, measured")
     axs[0].set_ylabel("sole height [cm]"); axs[0].legend(loc="upper right", ncol=2)
     axs[0].set_title(r"Feet: $z = z_{ground} + h\,\sin^2(\pi s)$ (notes 7.1), load sharing and "
-                     "contactos", pad=16)
+                     "contacts", pad=16)
     for f in "LR":
         axs[1].plot(t, 100 * gr.filtrar(log["fz_" + f], 5) / peso, color=col_pie[f],
                     label=f"normal force, {NOMBRE_PIE[f]} foot")

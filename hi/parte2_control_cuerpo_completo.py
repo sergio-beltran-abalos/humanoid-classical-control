@@ -151,7 +151,7 @@ manos_pecho_frente = PECHO
 # (PyBullet getClosestPoints): if something goes through it, it turns red.
 alto_pedestal = caja_inicio[2] - CAJA[2]/2
 MUEBLES = {"pedestal": (np.r_[caja_inicio[:2], alto_pedestal/2], [0.06, 0.06, alto_pedestal], GIRO_TOMA, vis.GRIS),
-           "mesa": (np.r_[caja_en_mesa[:2], ALTO_MESA/2], [0.06, 0.08, ALTO_MESA], GIRO_CAJA, (0.6, 0.45, 0.3, 1))}
+           "table": (np.r_[caja_en_mesa[:2], ALTO_MESA/2], [0.06, 0.08, ALTO_MESA], GIRO_CAJA, (0.6, 0.45, 0.3, 1))}
 id_mueble = {n: escena.caja(c, m, color, yaw=g, medible=True) for n, (c, m, g, color) in MUEBLES.items()}
 id_esfera1 = escena.esfera(ESFERA_1, 0.03, vis.ROJO)
 id_esfera2 = escena.esfera(ESFERA_2, 0.03, vis.ROJO)
@@ -200,7 +200,7 @@ ETAPAS = [
          T=5.0, espera=0.5, caja=(caja_girada, GIRO_CAJA), lleva_caja=True, apoyo="pedestal", cintura=GIRO_CAJA,
          mirar=caja_girada, objeto=id_caja, evaluar="lr"),
     dict(titulo="5) Squat and leave the box on the table", detalle=f"The pelvis goes down {100*BAJAR_PELVIS:.0f} cm",
-         T=3.0, espera=1.0, caja=(caja_en_mesa, GIRO_CAJA), lleva_caja=True, apoyo="mesa", cintura=GIRO_CAJA,
+         T=3.0, espera=1.0, caja=(caja_en_mesa, GIRO_CAJA), lleva_caja=True, apoyo="table", cintura=GIRO_CAJA,
          pelvis=z_pelvis0 - BAJAR_PELVIS, mirar=caja_en_mesa, objeto=id_caja, evaluar="lr"),
     dict(titulo="6) Release the box", detalle="The hands go back to the chest (without turning yet)",
          T=2.0, espera=0.3, manos=manos_pecho, cintura=GIRO_CAJA, mirar=caja_en_mesa),
@@ -321,7 +321,7 @@ for i_et, et in enumerate(ETAPAS):
             if et.get("lleva_caja") and n != et["apoyo"]:
                 d_caja = vis.Escena.distancia(id_caja, id_mueble[n])[0]
                 if d_caja < holgura:
-                    holgura, parte = d_caja, "caja"
+                    holgura, parte = d_caja, "box"
             if holgura < holgura_min:
                 holgura_min, choque = holgura, f"{parte} - {n}"
             escena.color(id_mueble[n], MUEBLES[n][3] if holgura > 0 else vis.ROJO)

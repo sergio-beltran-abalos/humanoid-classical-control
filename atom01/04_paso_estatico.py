@@ -470,7 +470,7 @@ def imprimir_resumen(log, caido, fases, ctrl, peso, descensos):
     print(f"Min CoM margin (all / single support)   : {100*np.nanmin(log['margen_CoM']):.2f} / "
           f"{100*np.nanmin(log['margen_CoM'][simple]):.2f} cm")
     m_cop = gr.filtrar(log["margen_CoP"])
-    print(f"Min filtered CoP margin (all / single): {100*np.nanmin(m_cop):.2f} / "
+    print(f"Min filtered CoP margin (all / single)  : {100*np.nanmin(m_cop):.2f} / "
           f"{100*np.nanmin(m_cop[simple]):.2f} cm   (raw CoP at the edge: "
           f"{100*np.mean(log['margen_CoP'][simple] < 0.003):.0f}% of single support)")
     print(f"Max distance ZMP(LIP) - projected CoM   : {100*d_zmp.max():.2f} cm "
